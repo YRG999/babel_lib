@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 - When asked to explore or fix something, always check existing project code and files first before suggesting external tools or new approaches.
 - **"Checked and clean" vs. "never checked":** an empty result from a check (grep, linter, Pylance, a test) only counts if the check actually ran on the intended files. Before reporting "no problems"/"nothing found", confirm it ran: the exit status is meaningful (grep: `0` found, `1` none, `2` error), there's no shell error such as zsh's `no matches found`, and the files were actually covered (VS Code diagnostics include `linesInFile` for files that were checked). Report a check that didn't run as "not checked", never as clean. Also re-run checks **after the last edit**. Diagnostics read between edits can show problems that are only temporary (e.g. a link to a heading the next edit adds), and they miss problems introduced later, so only the final run counts. Examples elsewhere in this file: quoting zsh globs, markdownlint needing open files.
-- When asked to explore or fix something, also check `_notes/todo_*.md` (gitignored) for open items relevant to the area — an upstream bug to watch, a deferred fix, or context that could now be actionable.
+- When asked to explore or fix something, also check `_notes/TODO/todo_*.md` (gitignored) for open items relevant to the area — an upstream bug to watch, a deferred fix, or context that could now be actionable.
 
 ## Repository Overview
 

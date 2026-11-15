@@ -2,6 +2,7 @@
 
 *Troubleshooting log — add new entries here when you encounter and solve a specific problem. Include: date, problem, cause, fix, and references, plus an "In plain English" subsection explaining it without jargon. For reference tables, API links, and conceptual notes organized by topic, use [programming_reference.md](programming_reference.md).*
 
+- [YouTube "generator raised StopIteration" and "Requested format is not available"](#youtube-generator-raised-stopiteration-and-requested-format-is-not-available)
 - [Kick VOD "Requested resource not found": yt-dlp now needs UUIDv7](#kick-vod-requested-resource-not-found-yt-dlp-now-needs-uuidv7)
 - [Pylance errors in main.py: wrong interpreter](#pylance-errors-in-mainpy-wrong-interpreter)
 - [YouTube 403 Forbidden: missing PO token provider](#youtube-403-forbidden-missing-po-token-provider)
@@ -19,6 +20,28 @@
 - [VS Code black screen UI](#vs-code-black-screen-ui)
 - [Update GitHub CLI passphrase & add once](#update-github-cli-passphrase--add-once)
 - [yt-dlp downloading audio-only webm](#yt-dlp-downloading-audio-only-webm)
+
+## YouTube "generator raised StopIteration" and "Requested format is not available"
+
+- *Sun, Nov 15, 2026*
+- **Session:** [chat-summary_2026-11-15.md](claude_summaries/chat-summary_2026-11-15.md)
+
+**Problem:** `python main.py "<youtube URL>"` left an empty `outputN/` folder. The video pass printed `[info] Testing format 399` and then `ERROR: generator raised StopIteration`. The metadata pass then failed with `ERROR: [youtube] <video ID>: Requested format is not available`, so no subtitles, live chat, description or `.info.json` were written either.
+
+**Cause (two separate bugs, yt-dlp 2026.10.26):**
+
+1. *Video pass.* The video was **post-live** (a stream that recently ended and isn't processed yet). For post-live formats yt-dlp builds each fragment list lazily from one HEAD request (`X-Head-Seqnum` header, `_live_adaptive_fragments` in `extractor/youtube/_video.py`). For the top video format (399) that request failed, so the format was listed with **zero fragments** but still ranked best. `downloader.py` set `check_formats: 'selected'` (added in v2.4.2), so yt-dlp test-downloaded it. The DASH test path does `next(iter(fragments))` (`downloader/dash.py`), which raises `StopIteration` on an empty list. That runs inside a generator (`YoutubeDL._check_formats`) that only catches `DownloadError`/`OSError`/`ValueError`/network errors. Python ([PEP 479](https://peps.python.org/pep-0479/)) turns a `StopIteration` leaving a generator into `RuntimeError: generator raised StopIteration`, so format selection aborts instead of falling back. With `check_formats` removed, the same format failed later as `ERROR: The downloaded file is empty` (`[dashsegments] Total fragments: 0`), and only the `.m4a` audio was saved.
+2. *Metadata pass (and `--transcript-only` / `--metadata-only` / `--comments-only`).* These `skip_download` passes set `format: 'best'`. In yt-dlp `best` means a single file with both video and audio. YouTube's current default clients (`tv_samsung`, `visionos`) offer only separate video and audio streams, so nothing matches. yt-dlp selects formats even when it won't download them, and raises before writing subtitles or metadata.
+
+**Fix (v2.6.3):** removed `check_formats: 'selected'` from the video pass. Its own comment said it couldn't detect YouTube's per-URL data cap anyway, and since 2026.08.19 that cap no longer applies. The video pass's `format` is now a callable selector from `_skip_empty_formats('bv*+ba/best')` in `downloader.py` (yt-dlp accepts a function as `format`). It runs the normal selector. If a chosen format, or a part of a video+audio merge (`requested_formats`), has an empty fragment list, it drops that format ID, prints `Skipping format(s) …` and reruns, so the next-best working video downloads. Only the chosen formats' fragments are checked, so ordinary videos (no `fragments` key) cost nothing extra. Verified by simulation: emptying the picked video format's fragments made the selector move to the next one. All `skip_download` passes now share a `meta_base` dict with no `format` and with `ignore_no_formats_error: True`. If nothing matches, yt-dlp warns and carries on (the same approach as `--ignore-no-formats-error` in `main.py`'s SABR comments-only path).
+
+### In plain English
+
+The downloader runs twice per video: once to get the video, once to get the extras (subtitles, chat, description). Both runs broke.
+
+The first run broke because of a livestream that had only just ended. YouTube's menu still listed the 1080p version, but that version was an empty box with no pieces in it yet. yt-dlp always grabs the top item on the menu. First its "taste test" choked on the empty box and crashed. With the taste test off, it downloaded the empty box and gave up, keeping only the sound. Now the downloader looks inside whichever box yt-dlp picks. If it's empty, it crosses that item off the menu and asks again, so you get the best version that actually has something in it, such as 720p.
+
+The second run asked for "the best single file with picture and sound together". It didn't even want to download that file, only the extras. YouTube stopped offering combined files and now sends picture and sound separately, so yt-dlp answered "no such file" and gave up before saving the extras. It was like a shop refusing to give you a receipt because the item you weren't buying is out of stock. Now the extras run doesn't ask for a file at all, and is told to carry on if none matches.
 
 ## Kick VOD "Requested resource not found": yt-dlp now needs UUIDv7
 

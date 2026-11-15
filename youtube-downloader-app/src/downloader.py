@@ -2,6 +2,57 @@ import shutil
 from typing import Any, List, cast
 from yt_dlp import YoutubeDL
 
+
+def _has_no_fragments(fmt) -> bool:
+    """True if a DASH format's fragment list is known to be empty.
+
+    Post-live videos (a stream that recently ended and isn't processed yet)
+    get their fragment lists from one HEAD request per format. If that request
+    fails, the format is still listed but has zero fragments, and downloading
+    it fails with "The downloaded file is empty". Generator-based fragments
+    (still-live streams) are callables and are left alone.
+    """
+    fragments = fmt.get('fragments')
+    if fragments is None or callable(fragments):
+        return False
+    try:
+        return len(fragments) == 0
+    except Exception:
+        return True
+
+
+def _skip_empty_formats(spec: str):
+    """Build a yt-dlp format selector for `spec` that skips empty formats.
+
+    If a chosen format (or a part of a merged video+audio pick) has no
+    fragments, it is removed and selection reruns, so the next-best working
+    format is downloaded instead of an empty file. Only chosen formats are
+    checked, so a normal video costs no extra requests.
+    """
+    inner = YoutubeDL({'quiet': True}).build_format_selector(spec)
+
+    def select(ctx):
+        formats = list(ctx['formats'])
+        while True:
+            chosen = list(inner({**ctx, 'formats': formats}))
+            if not chosen:
+                return
+            bad_ids = {
+                part['format_id']
+                for f in chosen
+                for part in f.get('requested_formats', (f,))
+                if _has_no_fragments(part)
+            }
+            if not bad_ids:
+                yield from chosen
+                return
+            print(f"Skipping format(s) {', '.join(sorted(bad_ids))}: "
+                  "no fragments available, trying the next best.")
+            formats = [f for f in formats if f.get('format_id') not in bad_ids]
+
+    return select
+
+
 class YouTubeDownloader:
     def __init__(
         self,
@@ -46,28 +97,33 @@ class YouTubeDownloader:
         if self.use_cookies:
             base_opts['cookiesfrombrowser'] = ('firefox',)
 
+        # Base for passes that write files but no media. Don't pin a format:
+        # YouTube's current clients offer no combined audio+video format, so
+        # 'best' fails with "Requested format is not available" and aborts
+        # the pass before subtitles/info.json/comments are written. Ignoring
+        # the no-formats error lets yt-dlp warn and carry on.
+        meta_base = {
+            **base_opts,
+            'skip_download': True,
+            'ignore_no_formats_error': True,
+        }
+
         if self.comments_only:
             passes = [{
-                **base_opts,
-                'format': 'best',
-                'skip_download': True,
+                **meta_base,
                 'writeinfojson': True,
                 'getcomments': True,
             }]
         elif self.transcript_only:
             passes = [{
-                **base_opts,
-                'format': 'best',
-                'skip_download': True,
+                **meta_base,
                 'writesubtitles': True,
                 'writeautomaticsub': True,
                 'subtitleslangs': ['en', 'en-US', 'en-GB', 'en-AU'],
             }]
         elif self.metadata_only:
             metadata_opts = {
-                **base_opts,
-                'format': 'best',
-                'skip_download': True,
+                **meta_base,
                 'writesubtitles': True,
                 'writeautomaticsub': True,
                 'subtitleslangs': ['en', 'en-US', 'en-GB', 'en-AU', 'live_chat'],
@@ -85,9 +141,7 @@ class YouTubeDownloader:
             # least room to reject them (HTTP 403) under its 2026 anti-download
             # enforcement.
             metadata_opts = {
-                **base_opts,
-                'format': 'best',
-                'skip_download': True,
+                **meta_base,
                 'writesubtitles': True,
                 'writeautomaticsub': True,
                 'subtitleslangs': ['en', 'en-US', 'en-GB', 'en-AU', 'live_chat'],
@@ -98,13 +152,13 @@ class YouTubeDownloader:
                 metadata_opts['getcomments'] = True
             video_opts = {
                 **base_opts,
-                # Prefer separate best video + best audio, and fall back to single-file best.
-                'format': 'bv*+ba/best',
-                # Test the selected format URLs before downloading and fall back
-                # to other formats if they are outright dead. Note this cannot
-                # catch YouTube's per-URL data cap (the test fetch is small and
-                # succeeds even on URLs that later 403 mid-download).
-                'check_formats': 'selected',
+                # Prefer separate best video + best audio, and fall back to
+                # single-file best, skipping formats with no fragments (e.g.
+                # a post-live video's 1080p listed but not yet served).
+                'format': _skip_empty_formats('bv*+ba/best'),
+                # No 'check_formats': 'selected' — with yt-dlp 2026.10.26 a
+                # failing format test raised "generator raised StopIteration"
+                # and aborted the download instead of falling back.
                 # Only force the final container to mp4, if possible.
                 'merge_output_format': 'mp4',
             }

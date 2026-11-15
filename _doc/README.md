@@ -39,6 +39,7 @@ End-of-session summaries of work done with Claude Code. One file per day; new se
 | `chat-summary_2026-09-20.md` | Documented live-stream fragment 403s ("Retrying fragment") vs. the PO-token 403 in `programming_reference.md` |
 | `chat-summary_2026-10-03.md` | Added `--sabr --comments-only` / `--sabr-comments-only` (comments via `venv-sabr`); released `[2.6.0]` |
 | `chat-summary_2026-10-27.md` | Verified `--sabr` is no longer required on VPN IPs with yt-dlp ≥ 2026.08.19 (`android_vr` replaced by `visionos`/`tv_samsung`); demoted to fallback in docs; released `[2.6.1]`. Kick VOD video now downloaded from the HLS `source` (`[2.6.2]`). New `kick-csv-analysis.py` (VADER sentiment, `--filter` compare, bot check, `--exclude-users`). Pylance fixes. CLAUDE.md rules for chat-username PII, zsh glob quoting, and markdownlint-in-VS Code |
+| `chat-summary_2026-11-15.md` | Fixed empty YouTube downloads with yt-dlp 2026.10.26: removed `check_formats: 'selected'` ("generator raised StopIteration"), added `_skip_empty_formats` so post-live formats with zero fragments fall back to the next-best video, and dropped `format: 'best'` from `skip_download` passes in favour of `ignore_no_formats_error` ("Requested format is not available"); released `[2.6.3]`. CLAUDE.md TODO path → `_notes/TODO/` |
 
 ### `2024/`
 

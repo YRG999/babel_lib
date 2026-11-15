@@ -7,13 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Changed
-
-- README: removed the out-of-date `src/add_vod_offset.py`, `src/filter_chat.py` and `src/timestamp_converter.py` entries from Project Structure, and replaced the "Backfill: vod_offset" and "Filtering chat noise" sections. Those scripts moved to `youtube-study/analysis/` on 2026-06-30, so the documented `python src/...` commands no longer worked. A short "Analysing Kick chat" section now lists the analysis scripts and links to `youtube-study/analysis/README.md`. The `filter_chat.py` options table and the `add_vod_offset.py` re-run note moved there.
+## [2.6.3] - 2026-11-15
 
 ### Fixed
 
+- YouTube downloads produced an empty output folder. Two separate failures with yt-dlp 2026.10.26:
+  1. The video pass failed with `ERROR: generator raised StopIteration` right after `[info] Testing format <id>`. The video was post-live (a stream that recently ended), and its best video format (399) was listed with **zero fragments** because yt-dlp's one HEAD request for that format's segments failed. `check_formats: 'selected'` (added in 2.4.2) test-downloads the chosen format, and yt-dlp's DASH test path calls `next(iter(fragments))` on the empty list. The `StopIteration` escapes yt-dlp's error handling and becomes a `RuntimeError` (PEP 479), which aborts format selection. Without `check_formats`, the download failed differently: `ERROR: The downloaded file is empty` for the video, leaving only the `.m4a` audio. Fixes: `check_formats` is removed (it never could detect the per-URL data cap it was added for, and that cap no longer applies since yt-dlp 2026.08.19). The video pass's `format` is now a selector from the new `_skip_empty_formats('bv*+ba/best')`. If a chosen format (or a part of a video+audio merge) has an empty fragment list, it is dropped with a `Skipping format(s) …` message and selection reruns, so the next-best working video is downloaded. Only chosen formats are checked, so normal videos cost no extra requests.
+  2. The metadata pass, `--transcript-only`, `--metadata-only` and `--comments-only` failed with `Requested format is not available`. They requested `format: 'best'` (a combined audio+video file), which YouTube's current clients no longer offer, and yt-dlp selects a format even when `skip_download` is set. These passes now share a `meta_base` dict with no `format` and with `ignore_no_formats_error: True`, so yt-dlp warns and still writes subtitles, live chat, description, `.info.json` and comments.
 - `kick_vod_downloader.py`: cleared two Pylance type errors (`reportOptionalOperand` in `resolve_legacy_uuid()`, `reportArgumentType` on the yt-dlp `subprocess.run` call). In both, a value that can't actually be `None` at that point was typed `X | None`. The `best_diff` check now rules out `None` explicitly, and an `assert video_url is not None` restates the existing guarantee before the download. Runtime behaviour is unchanged.
+
+### Changed
+
+- README: removed the out-of-date `src/add_vod_offset.py`, `src/filter_chat.py` and `src/timestamp_converter.py` entries from Project Structure, and replaced the "Backfill: vod_offset" and "Filtering chat noise" sections. Those scripts moved to `youtube-study/analysis/` on 2026-06-30, so the documented `python src/...` commands no longer worked. A short "Analysing Kick chat" section now lists the analysis scripts and links to `youtube-study/analysis/README.md`. The `filter_chat.py` options table and the `add_vod_offset.py` re-run note moved there.
 
 ## [2.6.2] - 2026-10-27
 
