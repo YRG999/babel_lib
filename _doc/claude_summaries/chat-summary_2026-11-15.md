@@ -37,3 +37,45 @@ Downloads came back empty because both of the downloader's runs broke. The video
 ### In plain English
 
 YouTube's menu for a just-ended livestream still listed the 1080p version, but that version was an empty box. yt-dlp always picks the top item, so it kept grabbing the empty box. Now the downloader looks inside the box yt-dlp picks. If it's empty, it crosses that item off and picks again, so you get the best version that actually has something in it.
+
+## Session 3
+
+### README: `--sabr` is no longer necessary (docs only)
+
+- **Check:** the README had already called `--sabr` a fallback since v2.6.1 (2026-10-27), but that was buried mid-paragraph. Confirmed the history against `CHANGELOG.md` (2.4.2, 2.5.0, 2.6.1) and `_doc/programming_notes.md` ("YouTube 403 Forbidden").
+- **Change:** the "SABR downloads" status now opens with "You no longer need `--sabr`" and the 2026-10-27 VPN verification. It then has a problem → mitigation → status table: PO tokens via bgutil (still required), the `android_vr` per-URL cap handled by `--sabr` (superseded by yt-dlp 2026.08.19's `visionos` and 2026.10.21's `tv_samsung` clients), and the two-pass download (still in place). A last line says when to fall back to `--sabr`. The `--sabr` option row now reads "Not needed since yt-dlp 2026.08.19, kept as a fallback" and links to the section.
+- **Files changed:**
+  - `youtube-downloader-app/README.md` — "SABR downloads" status and `--sabr` option row
+  - `youtube-downloader-app/CHANGELOG.md` — `[Unreleased]` docs entry
+
+### In plain English
+
+The README already said the special `--sabr` mode was optional, but it was hard to spot. Now the section starts by saying you don't need it, then a short table explains each problem from August, what fixed it, and whether that fix still matters.
+
+## Session 4
+
+### README: replace "above"/"below" with named sections (docs only)
+
+- **Why:** directional words assume the reader sees the page laid out visually. Screen-reader users, people on reflowed or mobile views, and anyone landing from a search link may not know what is "above". Naming the target, and linking it when it's another section, works for everyone.
+- **Change:** in `youtube-downloader-app/README.md`, replaced all four directional references:
+  - the `--sabr` option row's `see "SABR downloads" below` → one `Status and setup: see [SABR downloads](#sabr-downloads---sabr)` link (it also had a duplicate link)
+  - two "above" references inside the SABR section → "this section's status table"
+  - "The `<title>_chat.csv` above" in "Analysing Kick chat" → `written by a VOD download (see [VOD replays](#vod-replays))`
+- **Files changed:**
+  - `youtube-downloader-app/README.md` — four directional references replaced
+  - `youtube-downloader-app/CHANGELOG.md` — `[Unreleased]` docs entry extended
+
+### In plain English
+
+Phrases like "see below" only make sense if you can see the page. The README now says which section to go to, with a link, so it works the same when read aloud by a screen reader.
+
+## Session 5
+
+### CLAUDE.md: rule against directional references (docs only)
+
+- Added a **Documentation** rule to the root `CLAUDE.md`, next to the cross-linking rule: don't write "above", "below", "earlier" or "later in this file". Name the target and link it when it's a heading in another section, as Session 4 did in the youtube-downloader-app README. Session summaries are included, and quoting the words is allowed.
+- **Files changed:** `CLAUDE.md`
+
+### In plain English
+
+Session 4's "say where, don't point" fix for the README is now a house rule for every doc in the repo, so future docs follow it from the start.

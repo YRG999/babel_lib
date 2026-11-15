@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- README "SABR downloads": the status now opens with "You no longer need `--sabr`", followed by a table of the August 2026 problems, what fixed each one (bgutil PO token provider, still required; `--sabr`, superseded by yt-dlp 2026.08.19's `visionos`/`tv_samsung` clients; two-pass download, still in place) and when to fall back to `--sabr`. The `--sabr` option row links to that section. Docs only, no behaviour change.
+- README: replaced "above"/"below" references with named, linked sections (e.g. `see [SABR downloads](#sabr-downloads---sabr)`, `see [VOD replays](#vod-replays)`, "this section's status table") so they make sense to screen-reader users and anyone not reading the page top to bottom.
+
 ## [2.6.3] - 2026-11-15
 
 ### Fixed

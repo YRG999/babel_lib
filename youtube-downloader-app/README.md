@@ -91,7 +91,7 @@ python src/main.py [OPTIONS] "URL"
 | `--video-only` | (Kick VOD only) Download video only, skip chat |
 | `--chat-only` | (Kick VOD only) Download chat only, skip video |
 | `--chat-delay N` | (Kick VOD only) Milliseconds between chat API requests (default: 300, min: 100) |
-| `--sabr` | (YouTube full-download or `--comments-only` mode) **Fallback, normally not needed since yt-dlp 2026.08.19.** Download via the SABR dev build of yt-dlp in `venv-sabr` — only if a regular download 403s or dies after a few hundred KB again. Slower (YouTube paces delivery) and briefly opens a minimized Chrome window. Setup: see "SABR downloads" below |
+| `--sabr` | (YouTube full-download or `--comments-only` mode) **Not needed since yt-dlp 2026.08.19, kept as a fallback.** Download via the SABR dev build of yt-dlp in `venv-sabr` — only if a regular download 403s or dies after a few hundred KB again. Slower (YouTube paces delivery) and briefly opens a minimized Chrome window. Status and setup: see [SABR downloads](#sabr-downloads---sabr) |
 | `--sabr-comments-only` | Shorthand for `--sabr --comments-only`: fetch comments only via `venv-sabr` (same fallback status as `--sabr`) |
 | `--help` | Show help message and exit |
 
@@ -157,19 +157,24 @@ python src/main.py --video-only "https://kick.com/username/videos/UUID"
 
 ## SABR downloads (`--sabr`)
 
-**Status (2026-10-27): a fallback you should rarely need.** Between 2026-08-02 and
-2026-08-19, YouTube required PO tokens for nearly all direct media URLs and, on distrusted
-IPs (VPN exits, datacenters), served only the first few hundred KB of the remaining
-`android_vr` URLs before returning 403 — even with the PO token plugin installed. YouTube
-killed the `android_vr` client outright on 2026-08-17, and yt-dlp 2026.08.19 replaced it
-with the `visionos` client (2026.10.21 added `tv_samsung` as a default too). Those clients
-serve whole files again: verified on 2026-10-27 with stable yt-dlp 2026.10.26 on a
-commercial VPN exit — a full 4K download, subtitles, and the comments API all worked
-through the normal `python src/main.py "<url>"` path with no `--sabr`. Keep the main venv's
-yt-dlp current (`pip install -U yt-dlp`) before reaching for this section.
+**You no longer need `--sabr`.** Use the normal `python src/main.py "<url>"` command, even
+on a VPN. Since yt-dlp 2026.08.19 it downloads full videos, subtitles and comments again.
+It was verified on 2026-10-27 with stable yt-dlp 2026.10.26 on a commercial VPN exit: a full
+4K video, subtitles and the comments API all worked with no 403 and no `--sabr`.
 
-YouTube's own SABR streaming protocol is not subject to the per-URL cap, so `--sabr` stays
-available in case the cap returns. yt-dlp's SABR support is still an unmerged dev build
+Why `--sabr` existed, and what replaced it:
+
+| Problem (Aug 2026) | Mitigation | Status |
+| --- | --- | --- |
+| YouTube required a PO token for media URLs, and downloads 403'd without one | `bgutil-ytdlp-pot-provider` plugin (v2.4.2, Installation step 4) | **Still required** |
+| On distrusted IPs (VPN exits, datacenters), the only remaining direct URLs (`android_vr` client) stopped after a few hundred KB, then 403'd | `--sabr` (v2.5.0) streamed through YouTube's SABR protocol, which has no such cap | **Superseded:** YouTube killed `android_vr` on 2026-08-17. yt-dlp 2026.08.19 switched to the `visionos` client, and 2026.10.21 added `tv_samsung`. Both serve whole files on VPN IPs |
+| Media URLs rejected if used too long after extraction | Two-pass download: video first, then metadata and live chat (v2.4.2) | Still in place (harmless) |
+
+Before reaching for this section, update the main venv's yt-dlp (`pip install -U yt-dlp`).
+Use `--sabr` only if a regular download starts 403-ing or stopping after a few hundred KB
+again, which would mean the cap is back.
+
+`--sabr` stays available in case that happens. yt-dlp's SABR support is still an unmerged dev build
 ([PR #13515](https://github.com/yt-dlp/yt-dlp/pull/13515), open as of 2026-10-25), so it
 lives in a **separate virtualenv** (`venv-sabr`, gitignored) and is only used when you pass
 `--sabr`; the pinned stable yt-dlp is untouched.
@@ -182,7 +187,7 @@ venv-sabr/bin/pip install "yt-dlp[default,curl-cffi] @ git+https://github.com/yt
 ```
 
 The PR head is rebased on master periodically, so re-run the `pip install` line to refresh
-an old `venv-sabr` (a build from before 2026-08-19 predates the client changes above). The
+an old `venv-sabr` (a build from before 2026-08-19 predates the client changes in this section's status table). The
 maintainer also publishes a prebuilt
 [`sabr` pre-release](https://github.com/bashonly/yt-dlp/releases/tag/sabr) of the same branch.
 
@@ -224,7 +229,7 @@ Notes:
 - **TODO (check back after 2027-01):** PR #13515 was still open on 2026-10-25 (the
   maintainer called it a large, lower-priority review on 2026-08-21). When it merges into
   stable yt-dlp, fold SABR into the normal flow and retire `venv-sabr`. Since regular
-  downloads work again (see status above), the flag could also simply be removed if the
+  downloads work again (see this section's status table), the flag could also simply be removed if the
   cap hasn't returned by then.
 
 ## Downloading a channel
@@ -345,7 +350,7 @@ The `vod_offset` column is formatted as `H:MM:SS` and gives the playback positio
 
 ### Analysing Kick chat
 
-The `<title>_chat.csv` above is the input for the analysis scripts in [`youtube-study/analysis/`](../youtube-study/analysis/README.md). They moved out of `src/` on 2026-06-30, so run them from there:
+The `<title>_chat.csv` written by a VOD download (see [VOD replays](#vod-replays)) is the input for the analysis scripts in [`youtube-study/analysis/`](../youtube-study/analysis/README.md). They moved out of `src/` on 2026-06-30, so run them from there:
 
 | Script | Use it to |
 | --- | --- |
