@@ -786,3 +786,30 @@ yt-dlp -f "bestvideo[ext=mp4]+bestaudio[ext=m4a]/best[ext=mp4]/best" URL
 ```
 
 Merging requires ffmpeg: `brew install ffmpeg`
+
+## Age-restricted YouTube video: "no video" without cookies, bgutil error with them
+
+Date: 2026-11-19 (youtube-downloader-app v2.6.4).
+
+### Problem
+
+- **Without `--cookies`:** every client (`tv_samsung`, `web_embedded`, `visionos`) returned `Sign in to confirm your age`, so there were no video formats. The metadata pass still saved the live chat, description and `.info.json`, and `main.py` reported `All output files saved in: outputN` even though there was no video.
+- **With `--cookies`:** yt-dlp printed `Error fetching PO Token from "bgutil:script-node" provider: PoTokenProviderError('_get_pot_via_script failed with returncode 1')`, then `[pot:bgutil:script-deno] Generating a gvs PO Token for web_creator client`. The run was cancelled with Ctrl-C at that point, and `main.py` printed `outputN is empty — the download likely failed`.
+
+### Cause
+
+- Age-restricted videos need a logged-in session. No client works around that, so `--cookies` (with Firefox logged in to YouTube) is required.
+- With cookies, yt-dlp uses the logged-in `web_creator` client, which needs a GVS PO token. bgutil registers two script runners. When `script-node` fails, yt-dlp falls back to `script-deno`, so the node error is a warning, not a fatal error. The install was fine: plugin and script were both 1.3.1, and `node build/generate_once.js` and `deno run -A src/generate_once.ts` run by hand returned valid tokens. On a re-run, **both** runners failed with `Failed to generate an integrity token` (bgutil's `SessionManager.generateTokenMinter` hides the underlying error). A logged-in dry run, `yt-dlp -v --simulate --cookies-from-browser firefox -- "<video URL>"`, then showed `The provided YouTube account cookies are no longer valid`: the Firefox session had been rotated or had expired. So the token failure came with stale account cookies. Since the age-restricted video needs a valid login anyway, the fix is to log in again.
+- **Logging in again wasn't enough while Firefox was running.** The same warning appeared, and yt-dlp still extracted 76 cookies. Firefox keeps recent cookie changes in `cookies.sqlite-wal` (SQLite write-ahead log) and only merges them into `cookies.sqlite` at checkpoints or on quit. yt-dlp's `_open_database_copy` (`yt_dlp/cookies.py`) copies **only** `cookies.sqlite` to a temp dir, so it reads the snapshot from login time (16:15 in this case). By then Google had refreshed the session cookies (`__Secure-1PSIDTS`, `SIDCC`), and the new values existed only in the `-wal` file (last written 16:41). YouTube rejects the superseded values as "rotated".
+- **With valid cookies, the token step still failed** in a loop, once per format. Both runners printed `Failed to generate an integrity token`. The trigger was the `--innertube-context` that yt-dlp passes for the logged-in `WEB_CREATOR` client (visible in `yt-dlp -v`). Running `generate_once.js -c <video ID> --innertube-context '<that JSON>' --verbose` reproduced it, printing `Using challenge from /att/get` before failing. The same command without the context succeeded. bgutil 1.3.1 only fetched the BotGuard challenge from `/att/get`. 1.3.2 added minting from the homepage challenge + ytcfg ("mitigating 403s for clients in certain A/B tests"), and 2.0.0 fixed a remote code execution advisory (GHSA-qpv9-8xfj-xx9m).
+- The empty folder came from the Ctrl-C during the Deno fallback, not from the PO token error. `main.py`'s `finally:` block reported every empty folder as "likely failed".
+
+### Fix
+
+- **Usage:** first check the cookies: run `yt-dlp -v --simulate --cookies-from-browser firefox -- "<video URL>"` and look for `no longer valid`. If they're stale, log in to YouTube in Firefox again, then **quit Firefox completely (Cmd-Q)** so it merges the WAL into `cookies.sqlite`. Re-run the check, then run the download with `--cookies` while Firefox stays closed. Reopening YouTube in Firefox rotates the cookies again. Let the PO token step finish. To see the real error behind `returncode 1`, run the script directly: `cd ~/bgutil-ytdlp-pot-provider/server && node build/generate_once.js -c "<video ID>"`. Its stderr shows what failed.
+- **bgutil upgrade:** plugin and script upgraded 1.3.1 → 2.0.2 (README Installation step 4 has the commands, Node ≥ 22). With 2.0.2, the `WEB_CREATOR` reproduction returns tokens from both runners, and a logged-in `--cookies-from-browser firefox` download of a public test video completed (one Deno token, video + audio merged).
+- **Code (v2.6.4):** `main.py` catches `KeyboardInterrupt` and prints `Interrupted — …` instead of "likely failed". It also warns `no video file was saved` when a full download leaves no `.mp4`, `.mkv` or `.webm`. `downloader.py` adds a hint to re-run with `--cookies` after yt-dlp errors when cookies weren't used.
+
+### In plain English
+
+The video was marked 18+, so YouTube won't hand it out until you prove who you are, the way a cinema asks for ID. Without your login, the downloader only got the "poster and programme" (chat, description), and it wrongly said everything was fine. With your login, YouTube also asks for a security stamp (the PO token). But the "login" Firefox handed over was an expired ID card, and both stamp machines (Node, then Deno) refused to stamp. The machines themselves work fine. Logging in again in Firefox gives the downloader a valid card. One catch: while Firefox is open, it keeps the newest version of the card in a side drawer (the `-wal` file), and yt-dlp only looks in the main drawer. Quitting Firefox tidies everything into the main drawer. Even with a valid card, the old stamp machine (bgutil 1.3.1) only knew one way to get its stamping template, and YouTube had closed that window for logged-in "creator" requests. The new version (2.0.2) knows a second way in. Now the downloader says "you cancelled" when you cancel, warns when no video was saved, and reminds you to use `--cookies` for 18+ videos.

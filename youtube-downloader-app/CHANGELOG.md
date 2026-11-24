@@ -5,7 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.6.4] - 2026-11-19
+
+### Fixed
+
+- Misleading end-of-run messages in `main.py`:
+  - **Ctrl-C** printed `Warning: outputN is empty — the download likely failed`, because the `finally:` block can't tell a cancellation from a failure. It now catches `KeyboardInterrupt`, prints `Interrupted — nothing was saved in outputN.` (or `Interrupted — partial output in: outputN`), and re-raises.
+  - **A full download that saved no video** printed `All output files saved in: outputN`. This happens with an age-restricted video without `--cookies`: the video pass fails, but the metadata pass still writes the chat, description and `.info.json`. The run now prints `Warning: no video file was saved in outputN — only metadata/chat.` when the default mode leaves no `.mp4`, `.mkv` or `.webm` (new `VIDEO_EXTENSIONS` constant).
+- `--cookies` downloads failed in a loop of `Error fetching PO Token from "bgutil:script-deno"/"bgutil:script-node" ... returncode 1`, and the script printed `Failed to generate an integrity token`. With account cookies, yt-dlp uses the `web_creator` client and passes its innertube context to bgutil. bgutil 1.3.1 then took its BotGuard challenge from `/att/get`, which fails for that context. Upgraded `bgutil-ytdlp-pot-provider` to **2.0.2** (`>=2.0.2` in both requirements files). Since 1.3.2 it mints tokens from the homepage challenge, and 2.0.0 also fixes a remote code execution advisory (GHSA-qpv9-8xfj-xx9m). The cloned script must be rebuilt at the same version. See README Installation step 4, which now needs Node.js ≥ 22.
+- `downloader.py`: when yt-dlp reports errors and `--cookies` wasn't used, a hint follows the warning: re-run with `--cookies` while logged in to YouTube in Firefox if the error says "Sign in to confirm your age" or the video is members-only or private.
 
 ### Changed
 

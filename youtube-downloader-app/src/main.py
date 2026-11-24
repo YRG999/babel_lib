@@ -55,6 +55,10 @@ def extract_comments():
     click.echo("No .info.json file found for comment extraction.", err=True)
     return None
 
+# Containers a finished YouTube video download ends up in (audio-only .m4a
+# doesn't count — it means the video part failed).
+VIDEO_EXTENSIONS = ('.mp4', '.mkv', '.webm')
+
 def _is_kick_live_url(url: str) -> bool:
     """Return True if url looks like a Kick channel page (live stream), not a VOD or clip."""
     # Kick live:  kick.com/username
@@ -239,6 +243,10 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
     output_folder = get_new_output_folder()
     original_cwd = os.getcwd()
     os.chdir(output_folder)
+    # A full YouTube download should leave a video file; the other modes don't.
+    expects_video = not (_is_kick_live_url(url) or metadata_only
+                         or transcript_only or comments_only)
+    interrupted = False
 
     try:
         if _is_kick_live_url(url):
@@ -287,9 +295,28 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
                     if comments:
                         extract_comments()
 
+    except KeyboardInterrupt:
+        interrupted = True
+        raise
+
     finally:
         os.chdir(original_cwd)
-        if os.listdir(output_folder):
+        saved = os.listdir(output_folder)
+        if interrupted:
+            # Ctrl-C: report a cancellation, not a failed download.
+            if saved:
+                click.echo(f"Interrupted — partial output in: {output_folder}", err=True)
+            else:
+                click.echo(f"Interrupted — nothing was saved in {output_folder}.", err=True)
+        elif saved and expects_video and not any(
+            f.lower().endswith(VIDEO_EXTENSIONS) for f in saved
+        ):
+            click.echo(
+                f"Warning: no video file was saved in {output_folder} — only "
+                "metadata/chat. Check the output above for errors.",
+                err=True,
+            )
+        elif saved:
             click.echo(f"All output files saved in: {output_folder}")
         else:
             click.echo(

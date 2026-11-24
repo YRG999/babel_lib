@@ -171,6 +171,12 @@ class YouTubeDownloader:
                         print(f"Processing: {url}")
                         if ydl.download([url]) != 0:
                             print(f"Warning: yt-dlp reported errors for {url} — see output above.")
+                            if not self.use_cookies:
+                                print(
+                                    'Hint: if the error says "Sign in to confirm your age" '
+                                    "(or the video is members-only/private), re-run with "
+                                    "--cookies while logged in to YouTube in Firefox."
+                                )
             return self.filenames
         except Exception as e:
             print(f"Error: {e}")

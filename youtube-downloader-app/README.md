@@ -58,12 +58,23 @@ Tools for analysing the downloaded files (chat filtering, sentiment, `vod_offset
    format listing works. The [bgutil-ytdlp-pot-provider](https://github.com/Brainicism/bgutil-ytdlp-pot-provider)
    plugin (installed via `requirements.txt`) generates tokens automatically, but it
    also needs its generation script cloned and built at the default location in your
-   home directory (requires Node.js ≥ 20):
+   home directory (requires Node.js ≥ 22):
 
    ```zsh
-   git clone --depth 1 --branch 1.3.1 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git ~/bgutil-ytdlp-pot-provider
+   git clone --depth 1 --branch 2.0.2 https://github.com/Brainicism/bgutil-ytdlp-pot-provider.git ~/bgutil-ytdlp-pot-provider
    cd ~/bgutil-ytdlp-pot-provider/server
    npm ci && npx tsc
+   ```
+
+   The pip plugin and the cloned script must be the same version. To upgrade an
+   existing clone (e.g. from 1.3.1, which can't make tokens for the logged-in
+   `web_creator` client that `--cookies` uses):
+
+   ```zsh
+   cd ~/bgutil-ytdlp-pot-provider
+   git fetch --depth 1 origin tag 2.0.2 && git checkout 2.0.2
+   cd server && npm ci && npx tsc
+   pip install -U "bgutil-ytdlp-pot-provider==2.0.2"
    ```
 
    yt-dlp finds the script there automatically — no configuration or code changes
@@ -136,6 +147,8 @@ Use Firefox cookies for a members-only or age-restricted video:
 ```zsh
 python src/main.py --cookies "https://www.youtube.com/watch?v=VIDEO_ID"
 ```
+
+Without `--cookies`, an age-restricted video fails with `Sign in to confirm your age`. Only the chat, description and `.info.json` are saved, and the run ends with `Warning: no video file was saved`. `--cookies` only works while Firefox is logged in to YouTube. Stale cookies show `The provided YouTube account cookies are no longer valid` in `yt-dlp -v --simulate --cookies-from-browser firefox -- "<video URL>"`, and PO token generation can then fail with `Failed to generate an integrity token`. If that still happens right after logging in, quit Firefox (Cmd-Q) before downloading. yt-dlp reads only `cookies.sqlite`, not the `cookies.sqlite-wal` file where a running Firefox keeps its newest cookies. With cookies, yt-dlp switches to the logged-in `web_creator` client and must generate a PO token first. If you see `Error fetching PO Token from "bgutil:script-node" provider ... returncode 1` followed by `[pot:bgutil:script-deno] Generating ...`, don't press Ctrl-C: yt-dlp is retrying with Deno, which can take 10–30 seconds.
 
 Download a Kick live stream (tries yt-dlp, falls back to Playwright + ffmpeg automatically):
 
