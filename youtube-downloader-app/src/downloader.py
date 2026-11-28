@@ -1,6 +1,20 @@
 import shutil
-from typing import Any, List, cast
+from typing import Any, List, Optional, Set, cast
 from yt_dlp import YoutubeDL
+
+
+def _read_archive_ids(path: str) -> Set[str]:
+    """Return the entries of a yt-dlp download archive (empty if it doesn't exist).
+
+    Each line is "<extractor> <id>", e.g. "youtube abc123" — the same strings
+    yt-dlp compares against, so the set can be handed back to it as a
+    read-only `download_archive`.
+    """
+    try:
+        with open(path, encoding='utf-8') as f:
+            return {line.strip() for line in f if line.strip()}
+    except FileNotFoundError:
+        return set()
 
 
 def _has_no_fragments(fmt) -> bool:
@@ -61,6 +75,8 @@ class YouTubeDownloader:
         metadata_only: bool = False,
         transcript_only: bool = False,
         comments_only: bool = False,
+        max_videos: Optional[int] = None,
+        archive: Optional[str] = None,
     ):
         self.filenames = []
         self.use_cookies = use_cookies
@@ -68,6 +84,8 @@ class YouTubeDownloader:
         self.metadata_only = metadata_only
         self.transcript_only = transcript_only
         self.comments_only = comments_only
+        self.max_videos = max_videos
+        self.archive = archive
 
     def _progress_hook(self, d):
         if d['status'] == 'finished':
@@ -96,6 +114,12 @@ class YouTubeDownloader:
         }
         if self.use_cookies:
             base_opts['cookiesfrombrowser'] = ('firefox',)
+        if self.max_videos:
+            # Channel/playlist URLs: only the first N entries (newest first).
+            # Not 'max_downloads': it raises MaxDownloadsReached, which would
+            # abort the loop below and skip the metadata pass. 'playlistend'
+            # gives both passes the same N entries.
+            base_opts['playlistend'] = self.max_videos
 
         # Base for passes that write files but no media. Don't pin a format:
         # YouTube's current clients offer no combined audio+video format, so
@@ -163,6 +187,22 @@ class YouTubeDownloader:
                 'merge_output_format': 'mp4',
             }
             passes = [video_opts, metadata_opts]
+
+        if self.archive:
+            if len(passes) == 2:
+                # The video pass reads and writes the archive file: it skips
+                # IDs already in it and records each video once it's saved
+                # (a failed video isn't recorded, so the next run retries it).
+                # The metadata pass must skip only the IDs archived *before*
+                # this run — not the ones the video pass just added — so it
+                # gets a snapshot set, which yt-dlp reads but never writes.
+                archived_before = _read_archive_ids(self.archive)
+                passes[0]['download_archive'] = self.archive
+                passes[1]['download_archive'] = archived_before
+            else:
+                # skip_download passes only write the archive when forced.
+                passes[0]['download_archive'] = self.archive
+                passes[0]['force_write_download_archive'] = True
 
         try:
             for ydl_opts in passes:

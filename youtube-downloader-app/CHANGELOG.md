@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.0] - 2026-11-28
+
+### Added
+
+- `--max-videos N` (YouTube channel/playlist URLs): only the first N entries — for a channel tab, the N newest. Maps to yt-dlp's `playlistend`, not `max_downloads`: the latter raises `MaxDownloadsReached`, which would end the first pass in `download_video_info_comments`'s `except` and silently skip the metadata pass. `playlistend` applies at each level of a nested list, so on a bare channel URL (a list of tabs) it also limits the tabs; README recommends a `/videos`, `/shorts` or `/streams` URL.
+- `--archive FILE` (YouTube): yt-dlp download archive, so a channel download skips videos already done and can be resumed. The path is made absolute before `main.py` changes into the new `outputN/`. In a full (two-pass) download, the video pass reads and writes the file, recording each video once saved (a failed one is retried next run); the metadata pass gets a **set** of the IDs archived before the run (new `_read_archive_ids()`), which yt-dlp accepts as a read-only archive — otherwise it would skip every video the video pass had just recorded. `--metadata-only`, `--transcript-only` and `--comments-only` set `force_write_download_archive`, because yt-dlp doesn't record `skip_download` runs otherwise (same for `--sabr --comments-only` via `--force-write-archive`). Both options are passed to the `--sabr` command too, and rejected for Kick URLs.
+- With `--archive`, a full download that saved no video now prints `No new video saved in outputN. Videos already in the archive are skipped…` instead of the "only metadata/chat" warning, since that's the normal result of a rerun with no new uploads.
+
 ## [2.6.4] - 2026-11-19
 
 ### Fixed

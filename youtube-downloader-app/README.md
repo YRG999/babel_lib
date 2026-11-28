@@ -104,6 +104,8 @@ python src/main.py [OPTIONS] "URL"
 | `--chat-delay N` | (Kick VOD only) Milliseconds between chat API requests (default: 300, min: 100) |
 | `--sabr` | (YouTube full-download or `--comments-only` mode) **Not needed since yt-dlp 2026.08.19, kept as a fallback.** Download via the SABR dev build of yt-dlp in `venv-sabr` — only if a regular download 403s or dies after a few hundred KB again. Slower (YouTube paces delivery) and briefly opens a minimized Chrome window. Status and setup: see [SABR downloads](#sabr-downloads---sabr) |
 | `--sabr-comments-only` | Shorthand for `--sabr --comments-only`: fetch comments only via `venv-sabr` (same fallback status as `--sabr`) |
+| `--max-videos N` | (YouTube channel/playlist URLs) Only process the first N entries — for a channel tab, the N newest. See [Limiting and resuming a channel download](#limiting-and-resuming-a-channel-download) |
+| `--archive FILE` | (YouTube) yt-dlp download archive: skip videos already recorded in `FILE` and record new ones, so a channel download can be resumed. Use a separate file per mode. See [Limiting and resuming a channel download](#limiting-and-resuming-a-channel-download) |
 | `--help` | Show help message and exit |
 
 ### Examples
@@ -254,7 +256,28 @@ https://www.youtube.com/@ChannelName
 https://www.youtube.com/channel/UCxxxxxxxxx
 ```
 
-yt-dlp handles channel URLs natively and will iterate over every video in the channel.
+yt-dlp handles channel URLs natively and will iterate over every video in the channel. A bare channel URL covers all its tabs (Videos, Shorts, Live); to get just one, add the tab to the URL: `/videos`, `/shorts` or `/streams`.
+
+All videos go into one `outputN/` folder, and a failed video (members-only, age-restricted, HTTP 403) is skipped without stopping the run — the "yt-dlp reported errors" warning then appears once, at the end.
+
+### Limiting and resuming a channel download
+
+Without options, every run downloads the whole channel again into a new `outputN/` folder. Two options change that:
+
+- **`--max-videos N`** processes only the first N entries of the list — for a channel tab, the N newest videos.
+- **`--archive FILE`** keeps a yt-dlp download archive (one `youtube <video ID>` line per video). Videos already in the file are skipped and newly downloaded ones are added, so an interrupted run picks up where it stopped. A video that failed to download isn't recorded, so the next run retries it. A relative path is resolved against the folder you run the command from, not the new `outputN/`.
+
+```zsh
+# The 10 newest videos; a later run with the same archive only fetches new uploads
+python src/main.py --max-videos 10 --archive channel_archive.txt "https://www.youtube.com/@ChannelName/videos"
+```
+
+Notes:
+
+- **Use a tab URL with `--max-videos`.** The limit applies at every level of the list, and a bare channel URL is a list of tabs: `--max-videos 1` gets only the first tab's newest video, while `--max-videos 3` gets up to 3 videos from each of up to 3 tabs.
+- **Use a separate archive file per mode.** `--metadata-only`, `--transcript-only` and `--comments-only` also record the videos they process, so sharing an archive with a full download would make that full download skip those videos.
+- **A rerun with nothing new** prints `No new video saved in outputN` (the folder holds only the channel's own `.info.json` and `.description`). That's expected when every video is already in the archive.
+- Both options also work with `--sabr` and `--sabr-comments-only`. They are YouTube-only: a Kick URL is rejected.
 
 ### Channel download support by feature
 

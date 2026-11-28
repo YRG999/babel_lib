@@ -7,6 +7,7 @@ import os
 import re
 import signal
 import subprocess
+from typing import Optional
 import click
 from downloader import YouTubeDownloader
 from extract_comments import extract_comments_to_csv
@@ -83,7 +84,9 @@ def _sabr_ytdlp_path() -> str:
     return os.path.join(repo_root, "venv-sabr", "bin", "yt-dlp")
 
 def _download_youtube_sabr(url: str, cookies: bool, comments: bool,
-                           comments_only: bool = False) -> bool:
+                           comments_only: bool = False,
+                           max_videos: Optional[int] = None,
+                           archive: Optional[str] = None) -> bool:
     """Download a YouTube video via the SABR dev build of yt-dlp in venv-sabr.
 
     SABR is YouTube's own streaming protocol; it is not subject to the per-URL
@@ -131,6 +134,13 @@ def _download_youtube_sabr(url: str, cookies: bool, comments: bool,
             cmd.append("--write-comments")
     if cookies:
         cmd += ["--cookies-from-browser", "firefox"]
+    if max_videos:
+        cmd += ["--playlist-end", str(max_videos)]
+    if archive:
+        cmd += ["--download-archive", archive]
+        if comments_only:
+            # --skip-download runs only write the archive when forced.
+            cmd.append("--force-write-archive")
     cmd += ["--", url]
     # New process group: if the wpc PO token provider's nodriver Chrome fails
     # to attach and yt-dlp retries, the orphaned Chrome is left in this same
@@ -186,7 +196,15 @@ def _fallback_kick_live(url: str, out: str) -> bool:
 @click.option('--sabr-comments-only', is_flag=True, default=False,
               help='Shorthand for --sabr --comments-only: fetch only comments via the '
                    'SABR dev build in venv-sabr.')
-def main(url, cookies, comments, metadata_only, transcript_only, comments_only, video_only, chat_only, chat_delay, sabr, sabr_comments_only):
+@click.option('--max-videos', type=click.IntRange(min=1), default=None,
+              help='(YouTube channel/playlist URLs) Only process the first N entries '
+                   '(for a channel tab, the N newest).')
+@click.option('--archive', type=click.Path(dir_okay=False), default=None,
+              help='(YouTube) yt-dlp download archive file: skip videos already recorded '
+                   'in it and record new ones, so a channel download can be resumed. '
+                   'Use a separate file per mode (full / --metadata-only / '
+                   '--transcript-only / --comments-only).')
+def main(url, cookies, comments, metadata_only, transcript_only, comments_only, video_only, chat_only, chat_delay, sabr, sabr_comments_only, max_videos, archive):
     """Download a YouTube video (or just its metadata/transcript) and convert outputs.
 
     URL is the full video URL. Always quote it in zsh/bash to prevent
@@ -227,6 +245,12 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
         )
     if sabr and (_is_kick_vod_url(url) or _is_kick_live_url(url)):
         raise click.UsageError("--sabr is YouTube-only.")
+    if (max_videos or archive) and (_is_kick_vod_url(url) or _is_kick_live_url(url)):
+        raise click.UsageError("--max-videos and --archive are YouTube-only.")
+    if archive:
+        # Resolve now: the download runs after chdir into a new outputN/
+        # folder, where a relative path would start a fresh archive each run.
+        archive = os.path.abspath(archive)
 
     if _is_kick_vod_url(url):
         click.echo(f"Detected Kick VOD URL: {url}")
@@ -263,13 +287,15 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
                 )
         elif sabr and comments_only:
             click.echo("Downloading comments via SABR dev build (venv-sabr)...")
-            if not _download_youtube_sabr(url, cookies, comments, comments_only=True):
+            if not _download_youtube_sabr(url, cookies, comments, comments_only=True,
+                                          max_videos=max_videos, archive=archive):
                 raise click.ClickException("SABR comments download failed.")
             # Keep the .info.json — useful for debugging and re-extracting the CSV.
             extract_comments()
         elif sabr:
             click.echo("Downloading via SABR dev build (venv-sabr)...")
-            if not _download_youtube_sabr(url, cookies, comments):
+            if not _download_youtube_sabr(url, cookies, comments,
+                                          max_videos=max_videos, archive=archive):
                 raise click.ClickException("SABR download failed.")
             convert_transcripts()
             convert_livechat()
@@ -282,6 +308,8 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
                 metadata_only=metadata_only,
                 transcript_only=transcript_only,
                 comments_only=comments_only,
+                max_videos=max_videos,
+                archive=archive,
             )
             downloader.download_video_info_comments([url])
 
@@ -308,6 +336,17 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
                 click.echo(f"Interrupted — partial output in: {output_folder}", err=True)
             else:
                 click.echo(f"Interrupted — nothing was saved in {output_folder}.", err=True)
+        elif saved and expects_video and archive and not any(
+            f.lower().endswith(VIDEO_EXTENSIONS) for f in saved
+        ):
+            # Normal when every video was already in the archive (only the
+            # channel/playlist's own .info.json is written then).
+            click.echo(
+                f"No new video saved in {output_folder}. Videos already in the "
+                "archive are skipped; if a new one was expected, check the output "
+                "above for errors.",
+                err=True,
+            )
         elif saved and expects_video and not any(
             f.lower().endswith(VIDEO_EXTENSIONS) for f in saved
         ):
