@@ -9,6 +9,16 @@ Versions 4, 6, 7, 10, and 14 were committed to this repository before `livechat.
 
 ---
 
+## [3.3.1] - 2026-11-30
+
+### Security
+
+- `open_terminal_with_ytdlp()` now refuses anything that isn't an 11-character YouTube video ID (`[0-9A-Za-z_-]`). The ID is placed in a command string that a shell runs in the new terminal window, and `extract_video_id()` returns non-URL input unchanged, so pasted text such as `x; some-command` would have run the second command. On invalid input the video download is skipped with a message and chat capture continues.
+
+### Changed
+
+- Cleared three Pylance "is not accessed" hints, with no change in behavior: the unused `item` parameter of `_handle_new_sponsor()` and `_handle_message_deleted()` is renamed `_` (Pylance still flags `_item`), and the unused `error_content` variable is removed from `_handle_http_error()`.
+
 ## [3.3.0] - 2026-02-09
 
 > Historic version: v16.2

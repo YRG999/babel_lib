@@ -302,7 +302,7 @@ class YouTubeLiveChatFetcher:
         message = f"Super Sticker: {superchat_details.get('superStickerMetadata', {}).get('altText', '')}"
         return message, superchat_details.get('amountDisplayString', '')
 
-    def _handle_new_sponsor(self, item: Dict[str, Any]) -> tuple:
+    def _handle_new_sponsor(self, _: Dict[str, Any]) -> tuple:
         return "New Sponsor!", ''
 
     def _handle_member_milestone(self, item: Dict[str, Any]) -> tuple:
@@ -323,7 +323,7 @@ class YouTubeLiveChatFetcher:
         tier = details.get('giftMembershipsLevelName', 'memberships')
         return f"Gifted {count} {tier}", ''
 
-    def _handle_message_deleted(self, item: Dict[str, Any]) -> tuple:
+    def _handle_message_deleted(self, _: Dict[str, Any]) -> tuple:
         return "[Message Deleted]", ''
 
     def _handle_other_event(self, item: Dict[str, Any]) -> tuple:
@@ -525,7 +525,6 @@ class YouTubeLiveChatFetcher:
         return last_flush_time
 
     def _handle_http_error(self, e: HttpError) -> None:
-        error_content = e.content.decode('utf-8') if isinstance(e.content, bytes) else str(e.content)
         try:
             error_response = e.error_details[0]
             if isinstance(error_response, dict):
@@ -606,8 +605,20 @@ def get_venv_activation_command() -> Optional[str]:
 
     return None
 
-def open_terminal_with_ytdlp(video_id: str) -> None:
-    """Open a new terminal window and start downloading the live stream with yt-dlp."""
+VIDEO_ID_RE = re.compile(r'[0-9A-Za-z_-]{11}')
+
+def open_terminal_with_ytdlp(video_id: str) -> bool:
+    """Open a new terminal window and start downloading the live stream with yt-dlp.
+
+    Returns False, without opening a terminal, if video_id isn't a valid YouTube ID.
+    """
+    # The ID is placed in a command string that a shell in the new terminal runs,
+    # so anything but a plain 11-character ID could run extra commands there.
+    # (The Windows branch needs shell=True for `start`; this check keeps it safe.)
+    if not VIDEO_ID_RE.fullmatch(video_id):
+        logging.error("Not a valid YouTube video ID; not opening a terminal for yt-dlp.")
+        return False
+
     base_command = f"yt-dlp --live-from-start -- {video_id}"
 
     # Get virtual environment activation command if applicable
@@ -671,6 +682,8 @@ def open_terminal_with_ytdlp(video_id: str) -> None:
     else:
         logging.warning(f"Unsupported platform: {system}. Please run manually: {base_command}")
 
+    return True
+
 def main():
     expected_duration_hours = float(input("Enter expected live stream duration in hours (e.g., 4): "))
     fetcher = YouTubeLiveChatFetcher(expected_duration_hours=expected_duration_hours)
@@ -685,8 +698,10 @@ def main():
     download_video = input("Download video as well? (y/n) [y]: ").strip().lower()
     if download_video != 'n':
         print(f"Opening new terminal window to download live stream...")
-        open_terminal_with_ytdlp(video_id)
-        time.sleep(2)  # Give terminal time to open
+        if open_terminal_with_ytdlp(video_id):
+            time.sleep(2)  # Give terminal time to open
+        else:
+            print("Skipping the video download: the input is not an 11-character YouTube video ID.")
 
     print(f"\nStarting live chat capture...")
 

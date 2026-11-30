@@ -352,7 +352,8 @@ yt-dlp -f "bestvideo+bestaudio/best" "https://www.youtube.com/watch?v=VIDEO_ID"
 
 - `ytdownload/livechat.py` - Fetch live chat during a live stream. Requires API key.
 - Sign up to develop with the [Google Cloud Platform](https://console.cloud.google.com/), create a project, and activate the YouTube Data API v3.
-- Create an `.env` file with `YOUTUBE_API_KEY=yourapikey` and `MAPS_API_KEY=yourmapsapikey`.
+- Create an `.env` file with `YOUTUBE_API_KEY=yourapikey` and `MAPS_API_KEY=yourmapsapikey`. `.env.example` lists every variable the scripts read.
+- If you choose to download the video too, `livechat.py` opens a terminal for yt-dlp only when the input resolves to an 11-character video ID.
 
 ## Additional documentation
 

@@ -2,6 +2,7 @@
 
 *Troubleshooting log — add new entries here when you encounter and solve a specific problem. Include: date, problem, cause, fix, and references, plus an "In plain English" subsection explaining it without jargon. For reference tables, API links, and conceptual notes organized by topic, use [programming_reference.md](programming_reference.md).*
 
+- [livechat.py: video ID could run shell commands in the new terminal](#livechatpy-video-id-could-run-shell-commands-in-the-new-terminal)
 - [YouTube "generator raised StopIteration" and "Requested format is not available"](#youtube-generator-raised-stopiteration-and-requested-format-is-not-available)
 - [Kick VOD "Requested resource not found": yt-dlp now needs UUIDv7](#kick-vod-requested-resource-not-found-yt-dlp-now-needs-uuidv7)
 - [Pylance errors in main.py: wrong interpreter](#pylance-errors-in-mainpy-wrong-interpreter)
@@ -20,6 +21,48 @@
 - [VS Code black screen UI](#vs-code-black-screen-ui)
 - [Update GitHub CLI passphrase & add once](#update-github-cli-passphrase--add-once)
 - [yt-dlp downloading audio-only webm](#yt-dlp-downloading-audio-only-webm)
+
+## livechat.py: video ID could run shell commands in the new terminal
+
+- *Mon, Nov 30, 2026*
+- **Session:** [chat-summary_2026-11-30.md](claude_summaries/chat-summary_2026-11-30.md)
+
+**Problem:** found while reviewing the root `CLAUDE.md` "Security Practices" against the code; nothing had gone wrong in use. `ytdownload/livechat.py` asks for a YouTube URL or video ID and, if you choose to download the video too, opens a new terminal window that runs `yt-dlp --live-from-start -- <video ID>`. Text typed or pasted at that prompt could run extra commands in the new terminal. For example, `x; some-command` would run `yt-dlp … -- x` and then `some-command`.
+
+**Cause (two things together):**
+
+1. `extract_video_id()` only extracts an ID when the input contains `youtube.com` or `youtu.be`. Any other input is returned unchanged, on the assumption that it is already an ID.
+2. `open_terminal_with_ytdlp()` puts that value into a command *string*, and a shell in the new window runs the string: AppleScript `do script "…"` on macOS, `bash -c "…"` on Linux, `cmd /k …` with `shell=True` on Windows. A shell treats `;`, `&&`, `$(…)` and backticks as instructions, wherever they appear in the string.
+
+The existing safeguards didn't cover this. `subprocess.Popen` was given a list (as the security rules ask), but one item of that list was the whole command line, so the shell still interpreted everything in it. The `--` before the ID stops yt-dlp from reading the ID as an option. It means nothing to the shell, which splits the line into commands before yt-dlp ever starts.
+
+**Fix (livechat 3.3.1):** `open_terminal_with_ytdlp()` now checks the ID against `VIDEO_ID_RE = re.compile(r'[0-9A-Za-z_-]{11}')` with `fullmatch` before building any command. If the ID doesn't match, it logs an error, opens no terminal and returns `False`. `main()` then prints that the video download was skipped, and chat capture carries on. Notes on the choices:
+
+- `fullmatch`, not `match` with `$`: in Python, `$` also matches just before a trailing newline, so `"<11-char ID>\n"` would have passed.
+- The check is inside `open_terminal_with_ytdlp()`, next to the shell string it protects, so any future caller is covered. `extract_video_id()` is unchanged, because the YouTube API call simply fails on a bad ID without running anything.
+- The Windows branch keeps `shell=True`, because `start` is a `cmd` builtin. The check runs before it.
+- Escaping the value (e.g. `shlex.quote`) was rejected. Three different shells are involved (AppleScript plus zsh, bash, `cmd`), each with its own quoting rules, and a video ID has a fixed, known shape, so an allow-list is simpler and safer.
+
+Tested the pattern on a valid ID, a too-short ID, an ID followed by `; echo hi`, an ID with a trailing newline, a `$(…)` string, a URL-like string and an empty string: only the valid ID passed. The terminal launch itself was not run (it needs a live stream), and the Windows and Linux branches can't be tested on a Mac.
+
+**If YouTube ever changes its video ID format:** the 11-character format has been stable since YouTube launched, but YouTube has never promised to keep it. A new format would make the check fail safely: every video download would be skipped with the message `Skipping the video download: the input is not an 11-character YouTube video ID.`, chat capture would still run, and no command would be executed. The check adds no new assumption, because the same `[0-9A-Za-z_-]{11}` pattern is already used by `extract_video_id()` in `livechat.py` and `captions.py`, and by yt-dlp's own YouTube extractor (`yt_dlp/extractor/youtube/_video.py`). To fix it:
+
+1. Update yt-dlp first (`pip install -U yt-dlp`). It has to learn the new format before any download can work, and its new pattern shows what a valid ID now looks like.
+2. Change `VIDEO_ID_RE` in `livechat.py` to match the new format. Keep it a strict allow-list with `fullmatch`: a fixed set of safe characters and a fixed length or range (e.g. `{11,16}`). Never allow spaces or shell characters such as `;`, `&`, `|`, `$`, backticks or quotes.
+3. Change the three `{11}` patterns in `extract_video_id()` the same way, in both `livechat.py` and `captions.py`, so IDs are still pulled out of URLs.
+4. Update the skip message in `main()` if the length changed, and add a `CHANGELOG_livechat.md` entry.
+
+**Also cleaned up:** three Pylance "is not accessed" hints in the same file, with no change in behavior. Two event handlers (`_handle_new_sponsor`, `_handle_message_deleted`) return a fixed message and ignore their `item` argument, but must still accept it because every handler is called as `handler(item)`. Renaming the parameter `_item` did not clear the hint; only the bare `_` did. An unused `error_content` variable was removed from `_handle_http_error()`.
+
+**References:** root `CLAUDE.md` → "Security Practices" ("Subprocess calls" now covers shell command strings); [programming_reference.md → Argument injection](programming_reference.md#argument-injection----before-the-url) for the related `--` rule.
+
+### In plain English
+
+The live chat tool can open a second window and type a download command into it for you. It built that command by taking whatever you entered as the "video ID" and writing it at the end of the line.
+
+Imagine handing a note to an assistant who does exactly what the note says. You write "fetch video" and leave a blank for the video's code. If someone fills the blank with "ABC, and then empty the filing cabinet", the assistant does both, because to them it's all one set of instructions. Nobody was attacking the tool here. The risk was pasting the wrong thing from the clipboard and having it run as a command.
+
+The fix checks the blank before the note is handed over. A real YouTube video code has so far always been exactly 11 characters, made only of letters, digits, dashes and underscores. Anything else is refused: no window opens, the tool says it skipped the download, and the chat capture keeps going. If YouTube ever changes the shape of its codes, the tool will refuse the new ones until the check is updated, which is the safe way to be wrong. The steps for that update are in this entry's "If YouTube ever changes its video ID format" paragraph.
 
 ## YouTube "generator raised StopIteration" and "Requested format is not available"
 

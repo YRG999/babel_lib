@@ -8,6 +8,7 @@
 - [Programming notes \& links](#programming-notes--links)
 - [Python \& pip](#python--pip)
 - [Shell (zsh)](#shell-zsh)
+- [CLAUDE.md rules: reasons and examples](#claudemd-rules-reasons-and-examples)
 - [Claude Code](#claude-code)
 - [Reference](#reference)
 
@@ -433,6 +434,57 @@ The fixes, now recorded in `CLAUDE.md`:
 The first mistake is like a journalist who interviews people for background and then, writing up the story in a hurry, uses a real interviewee's name as "for example" in the article. The names came from your downloaded chat log, which is private research material. The docs and code are headed for GitHub, where anyone can read them, and deleting something later doesn't erase the record of it. So examples should always use invented names.
 
 The second mistake is the more dangerous kind. It's like a smoke detector with a dead battery: no alarm sounds, so everyone assumes there's no fire. Before a command runs, the shell (the program that reads what you type in Terminal) tries to swap `*.md` for a list of matching file names. If none match, zsh, the Mac's default shell, gives up and refuses to run the command. The check was written as "search for the names, and if that doesn't succeed, print *all clear*". Refusing to run counts as "didn't succeed", so it printed *all clear* without having searched at all. Putting the pattern in quotes (`'*.md'`) tells the shell to leave it alone and pass it to the program as-is. The broader lesson: when a safety check says "nothing found", first make sure it actually looked.
+
+## CLAUDE.md rules: reasons and examples
+
+The root `CLAUDE.md` is loaded into every Claude Code session, so it was shortened on 2026-11-30 (about 2,300 words to about 1,700) to hold each rule with one short reason. The longer reasons and extra examples that were cut from it are kept here. Anthropic's guidance is to aim for under 200 lines per `CLAUDE.md`; this one has few lines but long ones, so word count is the better measure. Security rules have their own section, [Security concepts](#security-concepts-from-the-2026-06-10-youtube-downloader-app-fixes).
+
+### A check only counts if it ran
+
+An empty result from a check (grep, a linter, Pylance, a test) proves nothing unless the check covered the intended files. Three ways it has gone wrong in this repo:
+
+- **The command never started.** zsh aborts a command when an unquoted glob matches nothing (`no matches found`), so a scan written as `grep … --include=*.md || echo "clean"` printed "clean" without searching. The full story is in [Chat usernames in tracked files, and a PII scan that silently didn't run](#chat-usernames-in-tracked-files-and-a-pii-scan-that-silently-didnt-run-2026-10-27). Check the exit status: for grep, `0` means found, `1` none, `2` error.
+- **The file wasn't covered.** The markdownlint extension and Pylance only analyse files that are open in the editor. The VS Code diagnostics tool returns an empty list for an unopened file. A result for a file that was really checked includes `linesInFile`.
+- **The check ran too early.** Diagnostics read between two edits can show problems that are only temporary (a link to a heading that the next edit adds), and they can't see problems a later edit introduces. Only a run after the last edit counts.
+
+A check that didn't run is reported as "not checked", never as clean.
+
+### Showing changes as diffs
+
+The Edit tool shows a diff of each change. A script (`sed -i`, a `python` one-off, a heredoc) changes the file with nothing shown. On 2026-11-30 the 26 rows of the `claude_summaries/` table in `_doc/README.md` were rewritten by a Python script, and the change appeared only as the finished file in the editor.
+
+A script was still the right tool for that job. It asserted that the 26 file names matched the table exactly and that each row was replaced once, which is safer than 26 hand edits of long lines. So the rule doesn't ban scripts. It says to use the Edit tool by default, to use a script when it is the less error-prone choice, and in that case to say so first and paste `git diff -- <path>` afterwards. A gitignored file has no git diff, so copy it first and compare with `diff -u`.
+
+### Linking to headings, and where a new heading goes
+
+- GitHub builds a heading's link target (its "slug") by lowercasing the text, removing punctuation and turning each space into a hyphen. `## SABR downloads (--sabr)` becomes `#sabr-downloads---sabr`.
+- Only headings get a slug. Bold labels and plain sentences don't, and an `<a id="…">` HTML anchor trips markdownlint's MD033 (no inline HTML). When some text needs to be a link target, make it a heading.
+- A heading owns everything that follows it until the next heading of the same or a higher level. A new `###` placed in the middle of a section takes over the paragraphs after it, even unrelated ones. Place it just before the next heading of the same or a higher level, or make sure only its own content follows it.
+
+### No directional references
+
+Words such as "above", "below", "earlier" and "later in this file" assume the reader sees the page laid out and reads it in order. That fails for screen-reader users and for anyone who arrives from a search result or a heading link. Name the target instead:
+
+- Elsewhere in the file: link the heading, e.g. `see [SABR downloads](#sabr-downloads---sabr)`, not `see "SABR downloads" below`.
+- In the same section: a plain name is enough ("this section's status table").
+- In session summaries: "Files changed: … — fix described in this session", not "— fixes above".
+
+Quoting the words themselves, as this entry does, is fine.
+
+### Private details: what counts
+
+The `CLAUDE.md` rule lists the categories. The less obvious ones, with examples:
+
+- **Video, channel and stream URLs or IDs** used as examples in bug reports, troubleshooting notes or usage lines (`python main.py --transcript-only "<url>"`). They show what the user watched or downloaded. Write `<youtube shorts URL>` or `<video ID>`, even in a throwaway example.
+- **Usernames and message text from chat or comment data**, such as names seen while profiling a chat CSV. Don't use them in README usage lines, code comments, CHANGELOGs or session summaries. Use made-up names (`examplebot42`, `<username>`) and describe findings without names ("one link-spam account"). Well-known bot services (BotRix, Nightbot) aren't personal and can stay.
+
+Anything private that has to be recorded goes in a gitignored folder such as `_notes/`. For a new file or folder elsewhere, add it to `.gitignore` first, then confirm with `git check-ignore <path>` before writing.
+
+### In plain English
+
+`CLAUDE.md` is the briefing sheet Claude reads at the start of every session. A briefing sheet works best when it's short, so it now gives each rule in a line or two with a brief "because". This section is the appendix: the stories behind the rules and the longer examples.
+
+The rules covered here come down to four habits. Make sure a safety check really looked before believing "nothing found", like checking a smoke detector has a battery. Show changes as a before-and-after comparison, so they can be reviewed at a glance. Write documents so they still make sense to someone who lands in the middle of the page or has it read aloud. And keep real names and viewing history out of anything that will be published.
 
 ## Claude Code
 
