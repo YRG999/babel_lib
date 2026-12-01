@@ -53,13 +53,21 @@ A Python tool that captures YouTube live chat messages in real-time and automati
 Run the script:
 
 ```zsh
-python ytdownload/livechat.py
+python ytdownload/livechat.py [--cookies] [--no-video] ["URL or video ID"]
 ```
+
+| Argument | Effect |
+| --- | --- |
+| `URL or video ID` | Optional. If you leave it out, the script prompts for it. Quote URLs, because zsh expands an unquoted `?`. |
+| `--cookies` | Download the video with your Firefox login cookies (`yt-dlp --cookies-from-browser firefox`). See [Downloading with cookies](#downloading-with-cookies---cookies). |
+| `--no-video` | Capture the chat only. No terminal is opened for yt-dlp. |
+
+The video is downloaded by default.
 
 You'll be prompted for:
 
 1. **Expected stream duration** (in hours) - helps with quota management
-2. **YouTube URL or video ID** - accepts any of these formats:
+2. **YouTube URL or video ID**, unless you gave it on the command line - accepts any of these formats:
    - Full URL: `https://www.youtube.com/watch?v=VIDEO_ID`
    - Short URL: `https://youtu.be/VIDEO_ID`
    - Live URL: `https://www.youtube.com/live/VIDEO_ID`
@@ -68,10 +76,10 @@ You'll be prompted for:
 ### Example
 
 ```txt
+$ python ytdownload/livechat.py --cookies "https://www.youtube.com/watch?v=VIDEO_ID"
 Enter expected live stream duration in hours (e.g., 4): 3
-Enter YouTube URL or video ID: https://www.youtube.com/watch?v=dQw4w9WgXcQ
 
-Extracted video ID: dQw4w9WgXcQ
+Extracted video ID: VIDEO_ID
 Opening new terminal window to download live stream...
 
 Starting live chat capture...
@@ -80,9 +88,17 @@ Starting live chat capture...
 The script will:
 
 1. Extract the video ID from your input
-2. Open a new terminal window that runs `yt-dlp --live-from-start -- VIDEO_ID`
+2. Open a new terminal window that runs `yt-dlp --live-from-start -- VIDEO_ID` (with `--cookies-from-browser firefox` added when you pass `--cookies`; skipped with `--no-video`)
 3. Start capturing live chat in the current terminal
 4. Save all messages to a CSV file: `chat_log_VIDEO_ID_TIMESTAMP.csv`
+
+### Downloading with cookies (`--cookies`)
+
+Use `--cookies` when the yt-dlp terminal shows `Sign in to confirm you're not a bot`, or when the stream needs a logged-in account.
+
+- Firefox must be logged in to YouTube. The browser is fixed to Firefox.
+- Quit Firefox completely (Cmd-Q) before you start. A running Firefox keeps its newest cookies in a separate file that yt-dlp does not read, so yt-dlp can pick up stale ones.
+- Cookies are only used for the video download. Chat capture uses the YouTube Data API key, so `--cookies` has no effect together with `--no-video`.
 
 ## Output Format
 

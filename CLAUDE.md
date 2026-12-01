@@ -41,8 +41,8 @@ Most scripts are run directly from their subdirectory:
 # Modern YouTube/Kick downloader
 python youtube-downloader-app/src/main.py "URL"
 
-# Live chat capture (prompts for video URL/ID)
-python ytdownload/livechat.py
+# Live chat capture (prompts for the URL/ID if omitted; --cookies, --no-video)
+python ytdownload/livechat.py "URL"
 
 # Real-time transcription (Apple Silicon only)
 python ytdownload/captions.py

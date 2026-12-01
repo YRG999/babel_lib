@@ -1,8 +1,10 @@
 # livechat.py
-#   - See livechat_README.md for usage instructions and version history.
+#   - See README_livechat.md for usage instructions and CHANGELOG_livechat.md for version history.
+#   - Usage: python livechat.py [--cookies] [--no-video] [URL or video ID]
 #   - Sign in to 1Password with `eval $(op signin)` and password to use environment variable secrets.
 #   - On first run, this script will automatically prompt you to sign in to 1Password if needed.
 
+import argparse
 import os
 import sys
 import time
@@ -607,9 +609,20 @@ def get_venv_activation_command() -> Optional[str]:
 
 VIDEO_ID_RE = re.compile(r'[0-9A-Za-z_-]{11}')
 
-def open_terminal_with_ytdlp(video_id: str) -> bool:
+def build_ytdlp_command(video_id: str, use_cookies: bool = False) -> str:
+    """Return the yt-dlp command line that downloads the live stream.
+
+    The result is run by a shell in a new terminal, so video_id must already have
+    been checked against VIDEO_ID_RE. The cookie option is a fixed literal (Firefox),
+    so it adds no user input to the command.
+    """
+    cookie_option = "--cookies-from-browser firefox " if use_cookies else ""
+    return f"yt-dlp {cookie_option}--live-from-start -- {video_id}"
+
+def open_terminal_with_ytdlp(video_id: str, use_cookies: bool = False) -> bool:
     """Open a new terminal window and start downloading the live stream with yt-dlp.
 
+    With use_cookies, yt-dlp reads the YouTube login cookies from Firefox.
     Returns False, without opening a terminal, if video_id isn't a valid YouTube ID.
     """
     # The ID is placed in a command string that a shell in the new terminal runs,
@@ -619,7 +632,7 @@ def open_terminal_with_ytdlp(video_id: str) -> bool:
         logging.error("Not a valid YouTube video ID; not opening a terminal for yt-dlp.")
         return False
 
-    base_command = f"yt-dlp --live-from-start -- {video_id}"
+    base_command = build_ytdlp_command(video_id, use_cookies)
 
     # Get virtual environment activation command if applicable
     venv_activate = get_venv_activation_command()
@@ -684,21 +697,45 @@ def open_terminal_with_ytdlp(video_id: str) -> bool:
 
     return True
 
+def parse_args(argv=None) -> argparse.Namespace:
+    """Parse the command-line arguments."""
+    arg_parser = argparse.ArgumentParser(
+        description="Capture YouTube live chat to CSV and download the live stream with yt-dlp."
+    )
+    arg_parser.add_argument(
+        "url", nargs="?",
+        help="YouTube URL or video ID (quote URLs). Prompted for if omitted.",
+    )
+    arg_parser.add_argument(
+        "--cookies", action="store_true",
+        help="Download the video with Firefox login cookies (yt-dlp --cookies-from-browser firefox).",
+    )
+    arg_parser.add_argument(
+        "--no-video", action="store_true",
+        help="Capture the chat only; don't open a terminal to download the video.",
+    )
+    return arg_parser.parse_args(argv)
+
 def main():
+    args = parse_args()
+
     expected_duration_hours = float(input("Enter expected live stream duration in hours (e.g., 4): "))
     fetcher = YouTubeLiveChatFetcher(expected_duration_hours=expected_duration_hours)
 
-    # Accept full YouTube URL or video ID
-    url_input = input("Enter YouTube URL or video ID: ")
+    # Accept full YouTube URL or video ID, from the command line or a prompt
+    url_input = args.url if args.url else input("Enter YouTube URL or video ID: ")
     video_id = extract_video_id(url_input)
 
     print(f"\nExtracted video ID: {video_id}")
 
-    # Toggle for downloading video or just capturing chat
-    download_video = input("Download video as well? (y/n) [y]: ").strip().lower()
-    if download_video != 'n':
+    # The video is downloaded by default; --no-video captures the chat only
+    if args.no_video:
+        print("Not downloading the video (--no-video).")
+        if args.cookies:
+            print("--cookies has no effect with --no-video: cookies are only used for the video download.")
+    else:
         print(f"Opening new terminal window to download live stream...")
-        if open_terminal_with_ytdlp(video_id):
+        if open_terminal_with_ytdlp(video_id, use_cookies=args.cookies):
             time.sleep(2)  # Give terminal time to open
         else:
             print("Skipping the video download: the input is not an 11-character YouTube video ID.")

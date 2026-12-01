@@ -62,13 +62,13 @@ Run:
 
 ```zsh
 cd ytdownload
-python livechat.py
+python livechat.py [--cookies] [--no-video] ["URL or video ID"]
 ```
 
 Then:
 
-1. Enter the YouTube `VIDEO_ID` (the part after `v=` in the URL).
-2. Follow the prompts to start fetching live chat and/or video.
+1. Enter the expected stream duration, and the YouTube URL or `VIDEO_ID` if you didn't give it on the command line.
+2. The video downloads in a new terminal by default. Pass `--no-video` for chat only, or `--cookies` to download with Firefox login cookies.
 3. Monitor progress in the terminal; output files (CSV, video) will be written into the current folder.
 
 If you hit authentication or region errors, see [Using yt-dlp cookies](_doc/Using_yt-dlp_cookies.md) and the [YouTube downloaders](#youtube-downloaders) section below for cookie and browser-based login examples.
@@ -219,15 +219,15 @@ To save live video and chat:
 
 1. Copy the VIDEO_ID, which is the final segment in a YouTube URL, for example, `ABC123` in `https://www.youtube.com/watch?v=ABC123`.
 
-2. Run the following to download the live chat:
+2. Run the following to download the live chat and the video:
 
     ```zsh
-    python livechat.py
+    python livechat.py VIDEO_ID
     ```
 
-3. Enter the VIDEO_ID in the input field.
+    Without the VIDEO_ID, the script prompts for it. Add `--no-video` to capture the chat only.
 
-4. Copy the code to download the live video from the start and run it in a new terminal:
+3. The script opens a new terminal that downloads the live video from the start. If no terminal opens, run the command yourself:
 
     ```zsh
     yt-dlp --live-from-start -- VIDEO_ID
@@ -235,13 +235,13 @@ To save live video and chat:
 
 #### cookies
 
-If you get the error:
+If the yt-dlp terminal shows the following error, sign in to YouTube in Firefox, quit Firefox, and run `python livechat.py --cookies VIDEO_ID`. The error:
 
 ```zsh
 ERROR: [youtube] URL: Sign in to confirm you’re not a bot. Use --cookies-from-browser or --cookies for the authentication. See  https://github.com/yt-dlp/yt-dlp/wiki/FAQ#how-do-i-pass-cookies-to-yt-dlp  for how to manually pass cookies. Also see  https://github.com/yt-dlp/yt-dlp/wiki/Extractors#exporting-youtube-cookies  for tips on effectively exporting YouTube cookies
 ```
 
-Sign in with firefox then try:
+`--cookies` runs this command for you. To run it by hand:
 
 ```zsh
 yt-dlp --cookies-from-browser firefox --live-from-start -- URL
@@ -353,7 +353,7 @@ yt-dlp -f "bestvideo+bestaudio/best" "https://www.youtube.com/watch?v=VIDEO_ID"
 - `ytdownload/livechat.py` - Fetch live chat during a live stream. Requires API key.
 - Sign up to develop with the [Google Cloud Platform](https://console.cloud.google.com/), create a project, and activate the YouTube Data API v3.
 - Create an `.env` file with `YOUTUBE_API_KEY=yourapikey` and `MAPS_API_KEY=yourmapsapikey`. `.env.example` lists every variable the scripts read.
-- If you choose to download the video too, `livechat.py` opens a terminal for yt-dlp only when the input resolves to an 11-character video ID.
+- `livechat.py` downloads the video too unless you pass `--no-video`. It opens a terminal for yt-dlp only when the input resolves to an 11-character video ID.
 
 ## Additional documentation
 

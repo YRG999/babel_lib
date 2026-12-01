@@ -2,6 +2,7 @@
 
 *Troubleshooting log — add new entries here when you encounter and solve a specific problem. Include: date, problem, cause, fix, and references, plus an "In plain English" subsection explaining it without jargon. For reference tables, API links, and conceptual notes organized by topic, use [programming_reference.md](programming_reference.md).*
 
+- [YouTube "No video formats found" with cookies: outdated yt-dlp in the venv](#youtube-no-video-formats-found-with-cookies-outdated-yt-dlp-in-the-venv)
 - [livechat.py: video ID could run shell commands in the new terminal](#livechatpy-video-id-could-run-shell-commands-in-the-new-terminal)
 - [YouTube "generator raised StopIteration" and "Requested format is not available"](#youtube-generator-raised-stopiteration-and-requested-format-is-not-available)
 - [Kick VOD "Requested resource not found": yt-dlp now needs UUIDv7](#kick-vod-requested-resource-not-found-yt-dlp-now-needs-uuidv7)
@@ -21,6 +22,39 @@
 - [VS Code black screen UI](#vs-code-black-screen-ui)
 - [Update GitHub CLI passphrase & add once](#update-github-cli-passphrase--add-once)
 - [yt-dlp downloading audio-only webm](#yt-dlp-downloading-audio-only-webm)
+
+## YouTube "No video formats found" with cookies: outdated yt-dlp in the venv
+
+- *Tue, Dec 1, 2026*
+- **Session:** [chat-summary_2026-12-01.md](claude_summaries/chat-summary_2026-12-01.md)
+
+**Problem:** `python livechat.py --cookies "<video URL>"` opened the yt-dlp terminal, which failed with `ERROR: [youtube] <video ID>: No video formats found!; please report this issue…`. The stream was age-restricted, so without cookies it failed differently, with `Sign in to confirm your age`.
+
+**Cause:** the venv had yt-dlp 2026.10.26, one release behind 2026.11.23. A verbose dry run (`yt-dlp -v --simulate --cookies-from-browser firefox --live-from-start -- "<video ID>"`) showed everything before the format step working: the Firefox cookies were valid and bgutil returned a PO token. Then the JS challenge solver crashed on YouTube's current player:
+
+```txt
+WARNING: [youtube] [jsc] Error solving n challenge request using "deno" provider: … TypeError: a.addOnDisposeCallback is not a function
+WARNING: [youtube] <video ID>: n challenge solving failed: Some formats may be missing.
+```
+
+Every format URL needs its `n` value solved, so a failed solve leaves no formats at all. The final error does not mention the solver. The warning lines before it do.
+
+Two things that did not help:
+
+- `yt-dlp -U` does not update a pip-installed yt-dlp, so it can't confirm that the venv is current. `pip index versions yt-dlp` shows the installed and the latest version.
+- `--remote-components ejs:github` changed nothing. yt-dlp kept the solver from the installed `yt-dlp-ejs` package (0.8.0, which is also the newest on PyPI). The fix was in yt-dlp itself: 2026.11.23 picks a different variant of the player script (`Forcing "tv" player JS variant`, where 2026.10.26 used `main`), and the same solver handles that one.
+
+**Fix:** `pip install -U "yt-dlp[default,curl-cffi]"` in the repo venv (2026.10.26 → 2026.11.23). The same dry run then ended with `Downloading 1 format(s): 398+140`. Tested first in a throwaway venv, so the repo venv was only changed once the new version was known to work. No code change was needed, and `livechat.py --cookies` builds the right command.
+
+**Next time:** for any yt-dlp failure that ends in `No video formats found` or `Requested format is not available`, run the command with `-v --simulate` and read the `WARNING` lines. Then check the version with `pip index versions yt-dlp` before looking at cookies or PO tokens.
+
+### In plain English
+
+YouTube hands out video links with a small puzzle attached, and the downloader has to solve the puzzle before a link works. YouTube changes the puzzle every so often. The downloader installed here was a month old and could not solve the newest one, so it ended up with no usable links and reported that it found no video.
+
+It is like a locksmith whose key-cutting guide is one edition out of date. The customer is at the right door with the right ID (the login cookies were fine), but the guide has no entry for the new lock. Getting the current edition fixed it.
+
+The misleading part was the advice in the error message. It says to confirm the version with `yt-dlp -U`, but that command only updates copies installed a different way. For this project the update command is `pip install -U "yt-dlp[default,curl-cffi]"`.
 
 ## livechat.py: video ID could run shell commands in the new terminal
 

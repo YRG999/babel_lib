@@ -70,14 +70,16 @@ This module provides tools for:
 - `captions.py` requires Apple Silicon Mac for mlx-whisper GPU acceleration
 - `captions.py` hallucination filters: `no_speech_prob < 0.6`, `compression_ratio < 2.4`, and a regex check for words repeating 4+ times consecutively
 - All tools accept either full YouTube URLs or video IDs
-- `livechat.py` auto-opens a terminal to download the video via yt-dlp simultaneously
+- `livechat.py` auto-opens a terminal to download the video via yt-dlp simultaneously. `--no-video` skips that, and `--cookies` adds `--cookies-from-browser firefox` to the yt-dlp command (a fixed literal, built in `build_ytdlp_command()`)
 - Output filenames include video ID and termination reason
 
 ## Running
 
-All main scripts have interactive `main()` functions that prompt for input:
+All main scripts have interactive `main()` functions that prompt for input. `livechat.py` also takes arguments:
 
 ```bash
-python livechat.py   # Prompts for video URL/ID
+python livechat.py   # Prompts for duration and video URL/ID
+python livechat.py --cookies "URL"   # Video download uses Firefox cookies
+python livechat.py --no-video "URL"  # Chat only
 python captions.py   # Prompts for video URL/ID (Apple Silicon only)
 ```

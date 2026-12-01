@@ -9,6 +9,20 @@ Versions 4, 6, 7, 10, and 14 were committed to this repository before `livechat.
 
 ---
 
+## [3.4.0] - 2026-12-01
+
+### Added
+
+- Command-line arguments: `python livechat.py [--cookies] [--no-video] [URL or video ID]`.
+  - `--cookies` runs the video download with `yt-dlp --cookies-from-browser firefox`, for streams that fail with `Sign in to confirm you're not a bot`. The browser is fixed, so the flag adds no user input to the command string that the new terminal's shell runs.
+  - `--no-video` captures the chat only and opens no terminal for yt-dlp.
+  - A URL or video ID given on the command line skips the URL prompt.
+- `build_ytdlp_command()` builds the yt-dlp command string, so it can be checked without opening a terminal.
+
+### Changed
+
+- The `Download video as well? (y/n)` prompt is removed. The video is downloaded by default. Use `--no-video` where you used to answer `n`.
+
 ## [3.3.1] - 2026-11-30
 
 ### Security

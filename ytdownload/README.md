@@ -86,12 +86,12 @@ All main scripts have interactive `main()` functions that prompt for input. They
 ### Live Chat Capture
 
 ```bash
-python livechat.py
+python livechat.py [--cookies] [--no-video] ["URL or video ID"]
 ```
 
 Captures live chat messages in real-time. Automatically:
 
-- Opens a new terminal window to download the video via yt-dlp
+- Opens a new terminal window to download the video via yt-dlp. `--cookies` adds `--cookies-from-browser firefox` to that download, and `--no-video` skips it. See [README_livechat.md](README_livechat.md).
 - Tracks API quota usage
 - Exports to CSV with Eastern Time timestamps
 

@@ -45,6 +45,7 @@ This table is a scan list: each row names the topics only. The detail is in the 
 | `chat-summary_2026-11-19.md` | Age-restricted video and PO token failures; clearer end messages (2.6.4) |
 | `chat-summary_2026-11-28.md` | Limit and resume channel downloads (2.7.0) |
 | `chat-summary_2026-11-30.md` | Security practices review; livechat video ID check (3.3.1); shorter summary index and `CLAUDE.md` |
+| `chat-summary_2026-12-01.md` | Livechat cookie and chat-only flags (3.4.0); outdated yt-dlp found no formats |
 
 ### `2024/`
 
