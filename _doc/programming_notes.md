@@ -2,6 +2,7 @@
 
 *Troubleshooting log — add new entries here when you encounter and solve a specific problem. Include: date, problem, cause, fix, and references, plus an "In plain English" subsection explaining it without jargon. For reference tables, API links, and conceptual notes organized by topic, use [programming_reference.md](programming_reference.md).*
 
+- [rename_outputs.py: undo log crash and a stale log message, found in testing](#rename_outputspy-undo-log-crash-and-a-stale-log-message-found-in-testing)
 - [YouTube "No video formats found" with cookies: outdated yt-dlp in the venv](#youtube-no-video-formats-found-with-cookies-outdated-yt-dlp-in-the-venv)
 - [livechat.py: video ID could run shell commands in the new terminal](#livechatpy-video-id-could-run-shell-commands-in-the-new-terminal)
 - [YouTube "generator raised StopIteration" and "Requested format is not available"](#youtube-generator-raised-stopiteration-and-requested-format-is-not-available)
@@ -22,6 +23,57 @@
 - [VS Code black screen UI](#vs-code-black-screen-ui)
 - [Update GitHub CLI passphrase & add once](#update-github-cli-passphrase--add-once)
 - [yt-dlp downloading audio-only webm](#yt-dlp-downloading-audio-only-webm)
+
+## rename_outputs.py: undo log crash and a stale log message, found in testing
+
+- *Wed, Dec 2, 2026*
+- **Session:** [chat-summary_2026-12-02.md](claude_summaries/chat-summary_2026-12-02.md)
+
+**Background:** `youtube-study/organize/rename_outputs.py --apply` renames download folders and writes an undo log named `rename_log_<YYYYMMDD>_<HHMMSS>.csv`. The log is what `--undo` reads to put the old names back. Both defects were found by the test run on a made-up folder tree, before the tool was used on real folders, and both had the same root cause.
+
+**Root cause:** the code assumed that a file name with a time stamp down to the second is unique. It is not when two runs start within the same second. That is unlikely when typing commands by hand, and easy when a script or a test runs the tool several times in a row, which is how it showed up.
+
+**Defect 1, the crash.** A second `--apply` run in the same second ended with a traceback:
+
+```txt
+FileExistsError: [Errno 17] File exists: '<folder>/rename_log_20261202_061837.csv'
+```
+
+The log is opened in mode `"x"` ("create, and fail if the file exists"). That mode was chosen on purpose, so a run can never overwrite an earlier undo log. So the crash was the safe way to fail: with mode `"w"` the second run would have replaced the first run's log without an error, and the first run could no longer be undone. The crash also came before any folder was renamed, because the log is opened first.
+
+**Defect 2, the stale message.** A run with nothing left to rename does not create a log. It still printed `Undo log: <path>` and a `To reverse:` line naming a log, as if it had written one. The message was decided by this test:
+
+```python
+if log_path.exists():
+    print(f"Undo log: {log_path}")
+```
+
+That asks "is there a file with this name?", when the question was "did this run write a log?". The two differ when an earlier run in the same second already made a file with that name. The run then pointed at the earlier run's log. Nothing was lost, but the output was untrue, and a user who followed the `To reverse:` line would have undone a different run from the one they had just watched.
+
+**Fix:** a small helper, `_unused()`, takes the wanted file name and returns it if it is free, or adds `-2`, `-3` and so on until the name is free. It is used for the undo log and for the default preview CSV, which had the same weakness (it would have overwritten a preview written in the same second).
+
+- Defect 1: the second run now writes `rename_log_<date>_<time>-2.csv`. Mode `"x"` stays as a second safeguard.
+- Defect 2: the log name is now always one that does not exist when the run starts. If the run renames nothing, no file is created, the `exists()` test is false, and the run prints `Nothing to rename.` So `exists()` now does mean "this run wrote it".
+
+**Checked after the fix:** three `--apply` runs one after another in the same second gave one log, then `Nothing to rename.`, then a second log ending `-2`. Undoing both logs restored the original folder listing.
+
+**Related, for undo:** when several runs have been applied, undo the newest log first. A later run can rename a folder that an earlier run had already renamed, and the logs only reverse cleanly in that order.
+
+**Two other things from the same session** are written up in the reference file, because they apply beyond this script:
+
+- [`os.rename` replaces an empty folder without an error](programming_reference.md#osrename-replaces-an-empty-folder-without-an-error): why the script checks the target before every rename.
+- [A command stored in a variable: zsh doesn't split it into words](programming_reference.md#a-command-stored-in-a-variable-zsh-doesnt-split-it-into-words): why the first test command never ran.
+
+### In plain English
+
+Each time the tool renames folders, it writes a receipt listing every old and new name, so the changes can be reversed. The receipts are named after the time they were written, down to the second.
+
+The mistake was assuming no two receipts could have the same name. If the tool ran twice within one second, the second run wanted a name that was already taken.
+
+- **First problem:** the tool was told never to write over an existing receipt, so the second run stopped with an error. Stopping was better than the alternative, which was to wipe out the first receipt and lose the way back.
+- **Second problem:** a run with nothing to do writes no receipt. It still said "here is your receipt", because it looked in the drawer, saw a receipt with the right time on it, and assumed that was its own. It was the previous run's.
+
+It is like a deli counter whose ticket machine prints the time instead of a number. Two customers arriving in the same second get the same ticket. The fix is what a careful clerk would do: if that ticket is already out, write "-2" on the new one.
 
 ## YouTube "No video formats found" with cookies: outdated yt-dlp in the venv
 

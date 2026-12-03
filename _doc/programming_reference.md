@@ -299,6 +299,42 @@ Source: *Google search*
 - [rapidapi.com](https://rapidapi.com/hub)
 - [api-ninjas.com](https://api-ninjas.com/)
 
+### `os.rename` replaces an empty folder without an error
+
+Found on 2026-12-02 while writing `youtube-study/organize/rename_outputs.py`, which renames folders. Tested on this Mac with Python 3.14.
+
+What `os.rename(old, new)` does when `new` already exists, on macOS and Linux:
+
+| `old` is | `new` is | Result |
+| --- | --- | --- |
+| a folder | an **empty** folder | No error. The empty folder is removed and `old` takes its name. |
+| a folder | a folder with something in it | `OSError: Directory not empty`. Nothing changes. |
+| a file | a file | No error. The existing file is replaced, and its contents are gone. |
+
+`Path.rename()` from `pathlib` behaves the same way, because it calls `os.rename`. Python's documentation says so, but the function name suggests it only renames. Windows differs: there, `os.rename` raises `FileExistsError` whenever the target exists.
+
+Why it matters: a rename that meets an existing name can remove something without any message. An empty folder may look like nothing to lose, but it can be a placeholder someone made on purpose, and a script that reports "renamed" would give no sign that a folder had disappeared.
+
+So `rename_outputs.py` checks first and treats an existing target as a failure:
+
+```python
+if new.exists():
+    raise FileExistsError("target already exists")
+old.rename(new)
+```
+
+This check is not airtight. Another program could create the target in the instant between the check and the rename. For a tool run by hand on personal folders that risk is small enough to accept. The undo step has the same check, so it refuses to rename a folder back when the original name is in use again.
+
+For files, where replacing is sometimes wanted, `os.replace()` says so in its name and behaves the same on every system. Use `os.rename` only when the target is known not to exist.
+
+#### In plain English
+
+Renaming a folder to a name that is already taken sounds as if it should fail. On a Mac it fails only if the folder already holding that name has something in it. If that folder is empty, the computer quietly throws it away and gives its name to the other one. With files it is blunter: the old file with that name is simply replaced.
+
+It is like moving a label onto a box that sits on a shelf spot marked with the same label. If the spot holds a full box, you are stopped. If it holds an empty box, the empty box is binned without anyone being told.
+
+The folder-renaming tool therefore looks before it moves anything. If the new name is already in use, it leaves both folders alone and reports the problem.
+
 ## Shell (zsh)
 
 ### Shortening a long script path with a variable (`$KCA`)
@@ -336,6 +372,52 @@ Three things to know:
 - **Keep the quotes.** They make sure that if a folder name contains a space, the terminal treats the whole location as one item instead of breaking it into pieces.
 
 The name is just the initials of **K**ick **C**SV **A**nalysis, written in capitals so it's easy to spot as a nickname in a command.
+
+### A command stored in a variable: zsh doesn't split it into words
+
+Found on 2026-12-02 while testing `rename_outputs.py`. To avoid retyping a long command, a test saved the program and its script in one variable:
+
+```zsh
+P="/path/to/venv/bin/python /path/to/rename_outputs.py"
+$P vids
+```
+
+zsh answered `no such file or directory: /path/to/venv/bin/python /path/to/rename_outputs.py` (exit status 127), and nothing ran.
+
+**Cause:** bash splits the value of an unquoted variable at its spaces, so `$P` becomes two words: the program and its first argument. zsh does not split (its `SH_WORD_SPLIT` option is off by default). It keeps the value as one word, so it looked for a single program whose name was the whole string, space included. A shorter example gives `command not found: echo one two`:
+
+```zsh
+P="echo one two"
+$P          # bash prints "one two"; zsh looks for a program named "echo one two"
+```
+
+zsh's behaviour is the safer design. It is the reason a path with a space in it survives unquoted in zsh, as noted in [Shortening a long script path with a variable (`$KCA`)](#shortening-a-long-script-path-with-a-variable-kca). That entry's variable works because it holds one thing, a path. The trouble starts only when a variable holds a command plus arguments.
+
+**What to use:**
+
+- **A function** (works in zsh and in bash 3.2). `"$@"` passes on whatever arguments the function is given:
+
+  ```zsh
+  P() { /path/to/venv/bin/python /path/to/rename_outputs.py "$@"; }
+  P vids --apply
+  ```
+
+- **An array**, one item per word: `P=(python /path/to/script.py)`, run as `"${P[@]}" vids`.
+- **`${=P}`** asks zsh to split this one variable. It is zsh-only, and it splits at every space, so a path containing a space breaks.
+
+**It also hid results at first.** The failed command was followed by checks that ran anyway: a `diff` reported the folders unchanged, which was true only because the tool had not run at all. The exit status (`exit=127`) and the shell's error line showed what had happened. This is the case described in [A check only counts if it ran](#a-check-only-counts-if-it-ran).
+
+**In this repo:** commands typed in the terminal run in zsh, so use a function. Script files that start with `#!/bin/bash`, such as `dir_compare/dir_compare.sh`, run in bash and follow bash's rules.
+
+#### In plain English
+
+A shell variable is a nickname for some text. The question is what happens when the text has spaces in it and you use the nickname as a command.
+
+bash, the older shell, cuts the text into separate words at each space. So a nickname for "python my_script.py" is read as "run python, and give it my_script.py". zsh, the Mac's default, keeps the text in one piece. It looks for a single program whose full name is "python my_script.py", finds none, and stops.
+
+It is like an address-book entry that says "Anna and Ben". One phone reads it as two people and calls both. The other looks for one person named "Anna and Ben" and reports that there is no such contact.
+
+The fix is to save the command as a small named recipe (a function) instead of a nickname for text. A recipe keeps its steps separate, and both shells read it the same way.
 
 ## Security concepts (from the 2026-06-10 youtube-downloader-app fixes)
 
@@ -480,11 +562,37 @@ The `CLAUDE.md` rule lists the categories. The less obvious ones, with examples:
 
 Anything private that has to be recorded goes in a gitignored folder such as `_notes/`. For a new file or folder elsewhere, add it to `.gitignore` first, then confirm with `git check-ignore <path>` before writing.
 
+### Which checks need the file open in the editor
+
+Asked on 2026-12-02: when files are checked for PII, do they need to be open in the editor? No. It depends on what does the reading.
+
+| Check | Reads | File must be open in VS Code? |
+| --- | --- | --- |
+| PII scan (`grep`, or a short Python script) | The saved file on disk | No |
+| `git diff`, `git status`, `git check-ignore` | The saved file on disk | No |
+| markdownlint (VS Code extension) | The editor's copy of the file | Yes |
+| Pylance | The editor's copy of the file | Yes |
+
+Two things follow from "reads the saved file on disk":
+
+- **Unsaved changes are not seen.** If a file is open with edits that have not been saved, a terminal scan reads the older saved version. Files written by Claude's Edit and Write tools are saved straight to disk, so this matters only for edits typed by hand in the editor.
+- **Being open makes no difference to the result.** The scan gives the same answer whether the file is open, closed or never opened.
+
+What decides whether a PII scan can be trusted:
+
+- **It ran, and it covered the intended files.** See [A check only counts if it ran](#a-check-only-counts-if-it-ran).
+- **It searched for the right words.** A scan finds only the terms it is given. The 2026-12-02 scan for `rename_outputs.py` searched the seven changed tracked files for the names of the download group folders and for the 110 video IDs in the tool's preview of the real folders, and found none. It did not search for video titles or channel names, because none had been read or printed during that session. If a session does print such text, those words have to be added to the search.
+- **It ran after the last edit.**
+
+The editor-based checks are the reverse case. The markdownlint extension and Pylance analyse only open files, and the VS Code diagnostics tool returns an empty list for a file that is not open. That is why `CLAUDE.md` says to ask for changed `.md` files to be opened before reading lint results, and to trust an empty result only when it includes `linesInFile`.
+
 ### In plain English
 
 `CLAUDE.md` is the briefing sheet Claude reads at the start of every session. A briefing sheet works best when it's short, so it now gives each rule in a line or two with a brief "because". This section is the appendix: the stories behind the rules and the longer examples.
 
 The rules covered here come down to four habits. Make sure a safety check really looked before believing "nothing found", like checking a smoke detector has a battery. Show changes as a before-and-after comparison, so they can be reviewed at a glance. Write documents so they still make sense to someone who lands in the middle of the page or has it read aloud. And keep real names and viewing history out of anything that will be published.
+
+On which checks need a file open: there are two kinds of checker. Search tools run in the terminal work like someone going to the filing cabinet and reading the saved page, so it makes no difference whether the page is also open on your desk. The spelling-and-style checkers built into the editor (markdownlint for documents, Pylance for code) only look at pages that are open on the desk. The search for private names is the first kind, so files don't need to be open for it. Its weak point is different: it only finds the names it was told to look for.
 
 ## Claude Code
 
