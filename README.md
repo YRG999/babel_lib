@@ -3,6 +3,7 @@
 Named after the [Library of Babel](https://libraryofbabel.info/) website. This started as an experiment in randomness but now hosts a bunch of experimental programs. I got help from [chatGPT](https://chat.openai.com/), [Claude AI](https://claude.ai/), and [Gemini](https://gemini.google.com/), and [Github CoPilot](https://github.com/copilot) to write them.
 
 - [Quick start](#quick-start)
+- [Clone only the YouTube tools](#clone-only-the-youtube-tools)
 - [Setup](#setup)
 - [Run](#run)
 - [encodeDecodeImage](#encodedecodeimage)
@@ -71,7 +72,37 @@ Then:
 2. The video downloads in a new terminal by default. Pass `--no-video` for chat only, or `--cookies` to download with Firefox login cookies.
 3. Monitor progress in the terminal; output files (CSV, video) will be written into the current folder.
 
-If you hit authentication or region errors, see [Using yt-dlp cookies](_doc/Using_yt-dlp_cookies.md) and the [YouTube downloaders](#youtube-downloaders) section below for cookie and browser-based login examples.
+If you hit authentication or region errors, see [Using yt-dlp cookies](_doc/2024/Using_yt-dlp_cookies.md) and the [YouTube downloaders](#youtube-downloaders) section for cookie and browser-based login examples.
+
+## Clone only the YouTube tools
+
+This repo holds many small experiments. If you only want the three YouTube/Kick tools (`youtube-downloader-app/`, `youtube-study/` and `ytdownload/`), use a Git *sparse checkout*. It is a normal clone that puts only the folders you name on your disk.
+
+```zsh
+git clone --filter=blob:none --sparse "<repo URL>"
+cd babel_lib
+git sparse-checkout set youtube-downloader-app youtube-study ytdownload
+```
+
+Replace `<repo URL>` with the address from the green **Code** button on this repo's GitHub page. This needs Git 2.37 or newer (check with `git --version`).
+
+What you get:
+
+- the three folders named in the last command
+- the files at the top level of the repo: this `README.md`, `requirements.txt`, `.env.example`, `CLAUDE.md` and `.gitignore`. Sparse checkout always includes top-level files.
+
+What is left out: `_doc/` (notes, reference and session summaries) and the other apps (`encodeDecodeImage/`, `games/`, `other/`, `radius/`, `wordplay/`, `dir_compare/`).
+
+Good to know:
+
+- **Setup is unchanged.** Follow [Setup](#setup). `requirements.txt` covers the whole repo, so it also installs a few packages that only the other apps use. They do no harm.
+- **Links into `_doc/` won't open on your computer,** because that folder isn't there. Open them on the repo's GitHub page instead.
+- **To update,** run `git pull` as usual. Only the three folders and the top-level files change on disk.
+- **To add a folder,** run `git sparse-checkout add <folder>`. **To get everything,** run `git sparse-checkout disable`.
+
+### In plain English
+
+A normal clone is like photocopying a whole filing cabinet. A sparse checkout copies the cabinet's index, then puts only the three drawers you asked for on your desk. The cabinet is still the same one, so updates arrive the same way, and you can ask for another drawer at any time.
 
 ## Setup
 
@@ -268,7 +299,7 @@ yt-dlp -o "%(id)s.%(ext)s" X_URL
 
 See more [Porteus forum discussion](https://forum.porteus.org/viewtopic.php?t=10408), [yt-dlp issue #5060](https://github.com/yt-dlp/yt-dlp/issues/5060), and [yt-dlp issue #1136](https://github.com/yt-dlp/yt-dlp/issues/1136).
 
-***See [Using yt-dlp cookies](more/Using_yt-dlp_cookies.md) if you need to log in to download***
+***See [Using yt-dlp cookies](_doc/2024/Using_yt-dlp_cookies.md) if you need to log in to download***
 
 ### Instagram stories
 

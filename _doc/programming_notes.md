@@ -2,6 +2,7 @@
 
 *Troubleshooting log — add new entries here when you encounter and solve a specific problem. Include: date, problem, cause, fix, and references, plus an "In plain English" subsection explaining it without jargon. For reference tables, API links, and conceptual notes organized by topic, use [programming_reference.md](programming_reference.md).*
 
+- [Local Git folder was 749 MB: a staged video that was never committed](#local-git-folder-was-749-mb-a-staged-video-that-was-never-committed)
 - [rename_outputs.py: undo log crash and a stale log message, found in testing](#rename_outputspy-undo-log-crash-and-a-stale-log-message-found-in-testing)
 - [YouTube "No video formats found" with cookies: outdated yt-dlp in the venv](#youtube-no-video-formats-found-with-cookies-outdated-yt-dlp-in-the-venv)
 - [livechat.py: video ID could run shell commands in the new terminal](#livechatpy-video-id-could-run-shell-commands-in-the-new-terminal)
@@ -23,6 +24,64 @@
 - [VS Code black screen UI](#vs-code-black-screen-ui)
 - [Update GitHub CLI passphrase & add once](#update-github-cli-passphrase--add-once)
 - [yt-dlp downloading audio-only webm](#yt-dlp-downloading-audio-only-webm)
+
+## Local Git folder was 749 MB: a staged video that was never committed
+
+- *Thu, Dec 3, 2026*
+- **Session:** [chat-summary_2026-12-03.md](claude_summaries/chat-summary_2026-12-03.md)
+
+**Problem:** the tracked files in this repo add up to about 1 MB, but the hidden `.git` folder on this Mac was 749 MB. It was noticed while measuring how much a new clone downloads.
+
+**Cause:** one MP4 video was stored inside `.git`, in a pack file several months old. No commit, branch or stash referred to it. The likely story is that a downloaded video was staged with `git add` and then unstaged without being committed. Why the copy stays behind is explained in [Staged files, unreferenced objects and `git gc`](programming_reference.md#staged-files-unreferenced-objects-and-git-gc).
+
+The video was never pushed, so GitHub and anyone cloning the repo were not affected. A fresh clone's `.git` folder is about 400 KB.
+
+**How it was found:**
+
+```zsh
+du -sh .git                      # 749M
+git count-objects -vH            # size-pack: 747.59 MiB
+ls -lh .git/objects/pack/        # one 747M pack next to a 410K one
+git verify-pack -v .git/objects/pack/<pack name>.idx   # one blob, 808 million bytes
+git fsck --unreachable           # lists that blob as unreachable
+git cat-file blob <object ID> | head -c 32 | xxd       # starts with "ftypisom": an MP4 file
+```
+
+**The three sizes, which looked contradictory at first:**
+
+| Number | What it measures |
+| --- | --- |
+| 771 MB | The video itself, as a normal file |
+| 747 MB | The same video as stored in `.git`. Git compresses what it stores, and video barely compresses (about 3% here) |
+| 749 MB | The whole `.git` folder: the stored video plus about 2 MB for everything else |
+
+All three are in the units `du` and `ls -lh` print, where 1 MB means 1,048,576 bytes. In units of exactly one million bytes the video is 808 MB, which is the figure `git verify-pack` gives.
+
+**Fix:**
+
+```zsh
+# 1. Save the video out of Git first (the target folder is gitignored)
+git cat-file blob <object ID> > videos/<name>.mp4
+git hash-object --no-filters videos/<name>.mp4    # prints the same object ID: the copy is exact
+
+# 2. Drop the one old stash (see the note on the stash)
+git stash drop
+
+# 3. Remove every object nothing refers to. This cannot be undone.
+git gc --prune=now
+```
+
+**Result:** `.git` went from 749 MB to 744 KB. `git fsck --unreachable` lists nothing, and the commit count (138) and working files are unchanged.
+
+**The stash:** there was one old stash holding a single added line for a file in a folder that no longer exists. It was dropped. The commands for looking inside a stash before dropping it are in [Git stash](programming_reference.md#git-stash).
+
+**Side note:** the `git fsck` run after the clean-up printed `error: refs/.DS_Store: badRefName` and exited with an error status. Finder left three `.DS_Store` files inside `.git` (one of them in `.git/refs/`), and Git complains that the one in `refs/` isn't a valid branch name. The repo's data is sound. What the check does, why this error appears and how to clear it are in [Staged files, unreferenced objects and `git gc`](programming_reference.md#staged-files-unreferenced-objects-and-git-gc). The three files were then deleted with `find .git -name '.DS_Store' -delete`, and `git fsck` printed nothing and exited with status 0. The error status was missed on the first run because the output had been piped through `tail`; see [A pipeline's exit status is the last command's](programming_reference.md#a-pipelines-exit-status-is-the-last-commands).
+
+### In plain English
+
+Git keeps its own private storeroom (the `.git` folder) with a copy of every file you have ever handed it. Handing a file over happens at `git add`, before you commit. A large video was handed over once by mistake and then taken back off the list, but the storeroom copy stayed on the shelf. Nothing pointed to it, so nobody saw it, and it took up 749 MB.
+
+The fix was to carry the video out of the storeroom to a normal folder, check the copy was exact, and then ask Git to throw away everything on its shelves that nothing points to.
 
 ## rename_outputs.py: undo log crash and a stale log message, found in testing
 

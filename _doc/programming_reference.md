@@ -258,6 +258,120 @@ where `<stash_id>` is the ID of the stash you want to apply.
 
 Source: *Google search*
 
+To see what an old stash holds before deciding whether to keep it:
+
+```zsh
+git stash list                  # every stash, with the commit it was made on
+git stash show -p 'stash@{0}'   # the exact lines the newest stash would change
+git stash drop 'stash@{0}'      # delete that stash; its changes are lost
+```
+
+The quotes matter in zsh, which otherwise tries to interpret the braces.
+
+### Staged files, unreferenced objects and `git gc`
+
+`git add <file>` does more than mark a file for the next commit. It compresses the file's contents and writes them into `.git/objects/` straight away. Git calls each stored item an *object*.
+
+An object is *referenced* (or *reachable*) when something leads to it: a commit on a branch, a tag, a stash, or the list of staged files. If a file is staged and then unstaged without a commit, or a commit is abandoned, the object stays in `.git` with nothing leading to it. It is then *unreferenced* (`git fsck` says *unreachable* or *dangling*).
+
+What happens to unreferenced objects:
+
+- `git push` and `git clone` only transfer referenced objects, so they never leave the computer.
+- Git's automatic clean-up (`git gc`, run now and then by other commands) deletes them only when they are more than two weeks old and stored as separate files. One that has been bundled into a *pack file* with other objects can stay for a long time.
+- `git gc --prune=now` repacks everything and deletes every unreferenced object, whatever its age. It cannot be undone.
+
+Useful commands:
+
+```zsh
+git count-objects -vH                    # how much space Git's storage uses
+git fsck --unreachable                   # list objects nothing refers to
+git cat-file -s <object ID>              # size of one object in bytes
+git cat-file blob <object ID> > <file>   # save an object's contents as a normal file
+git gc --prune=now                       # delete all unreferenced objects (permanent)
+```
+
+Before `git gc --prune=now`, save out anything worth keeping and check `git stash list`. A worked case is in [Local Git folder was 749 MB](programming_notes.md#local-git-folder-was-749-mb-a-staged-video-that-was-never-committed).
+
+**What `git fsck` does.** The name is short for "file system check". It reads every object in `.git` and confirms that each one is undamaged (its contents still match its ID), that everything a commit points to exists, and that every branch and tag name is valid and points at a real object. It only reports. It changes nothing unless given extra options. With `--unreachable` it also lists unreferenced objects. No output and an exit status of 0 mean the repo is sound.
+
+**A common false alarm on macOS.** When a folder is opened in Finder, macOS may leave a hidden `.DS_Store` file in it, holding the window's view settings. If that happens inside `.git/refs/`, where Git expects one small file per branch, `git fsck` reports:
+
+```txt
+error: refs/.DS_Store: badRefName: invalid refname format
+error: refs/.DS_Store: badRefContent:
+```
+
+Git is saying "this file is in the branch folder, but its name can't be a branch name and its contents aren't a commit ID". The repo's own data is fine, and everyday commands (`git status`, `git branch`, `git pull`) ignore the file. The cost is that `git fsck` exits with an error status, which can hide a real problem. Deleting the file is safe, because Git never created or used it:
+
+```zsh
+find .git -name '.DS_Store'            # list them first
+find .git -name '.DS_Store' -delete    # then remove them
+git fsck                               # should now print nothing
+```
+
+They only come back if `.git` is browsed in Finder again. Having `.DS_Store` in `.gitignore` does not prevent this, because ignore rules cover working files, not the inside of `.git` (see [What the `.git` folder holds](#what-the-git-folder-holds)).
+
+#### In plain English
+
+Git has a storeroom, and `git add` puts a copy of the file on a shelf there immediately. A commit is a label that points to items on the shelves. If you put something on a shelf and never label it, it stays there unseen. Git sweeps out unlabelled items occasionally, but it can miss ones that got boxed up with other things. `git gc --prune=now` is the instruction "empty out everything without a label, today".
+
+`git fsck` is a stocktake: it walks the shelves and checks that nothing is damaged and every label points at something real. A `.DS_Store` file in the label drawer is like a sticky note Finder left behind. The stocktaker flags it because it isn't a label, but nothing in the storeroom is wrong.
+
+### What the `.git` folder holds
+
+`.git` is a hidden folder at the top of the repo (the name starts with a dot, so Finder and `ls` hide it by default). It **is** the repository: every commit, every past version of every file, the branches and the settings. The files you see and edit next to it are one checked-out copy, called the *working tree*. Delete `.git` and the files remain but all history is gone. Delete the working files and `git restore .` brings them back from `.git`.
+
+`git clone` creates it by downloading from GitHub. `git push` and `git pull` keep it in step with GitHub's copy.
+
+The main items inside, as seen in this repo with `ls -A .git`:
+
+| Item | What it holds |
+| --- | --- |
+| `objects/` | The contents: every version of every file, every folder listing and every commit, compressed. Usually bundled into a few *pack files* in `objects/pack/`. This is nearly all of the folder's size |
+| `refs/` | Branches and tags. Each is a tiny file holding the ID of one commit. `refs/heads/` is local branches, `refs/remotes/` is the last known state of GitHub's branches |
+| `packed-refs` | The same branch and tag information, combined into one file to save space. A branch can live here instead of in `refs/` |
+| `HEAD` | One line saying which branch is checked out, such as `ref: refs/heads/main` |
+| `index` | The staging area: the list of files that will go into the next commit. `git add` updates it |
+| `config` | Settings for this repo only, such as the GitHub address (`origin`) |
+| `logs/` | The *reflog*: a diary of where each branch has pointed. It is what makes many mistakes recoverable |
+| `hooks/` | Optional scripts Git runs at set moments, such as before a commit. Only inactive samples here |
+| `info/exclude` | Ignore patterns for this copy only, like a private `.gitignore` |
+| `COMMIT_EDITMSG`, `FETCH_HEAD`, `ORIG_HEAD` | Small scratch files: the last commit message, what the last fetch brought in, and where a branch was before the last big move |
+
+Things worth knowing:
+
+- **Don't edit it by hand.** Use Git commands, which keep the pieces consistent.
+- **It is never committed and `.gitignore` does not apply inside it.** `.gitignore` decides which *working* files Git tracks. Git does not track `.git` at all, so a stray file put there by another program (see the `.DS_Store` case under [Staged files, unreferenced objects and `git gc`](#staged-files-unreferenced-objects-and-git-gc)) is not prevented by an ignore rule.
+- **It can hold things that were never committed,** such as staged-then-unstaged files and stashes.
+- **It can hold private settings.** `config` may contain addresses, and a token if one was ever put into a remote URL. Don't share the folder.
+
+#### In plain English
+
+The project folder is a desk, and `.git` is the archive room behind it. The desk holds the current version of each paper. The archive holds every earlier version, a logbook of who changed what and when (the commits), and a set of bookmarks saying "the current version of this line of work is here" (the branches). When you switch branches, Git clears the desk and lays out a different set of papers from the archive.
+
+### Sparse checkout and partial clone
+
+Two separate Git features that are often used together to work with part of a repo. The commands for this repo are in the root README, under [Clone only the YouTube tools](../README.md#clone-only-the-youtube-tools).
+
+- **Sparse checkout** controls which folders appear in the working directory. The repo is still the whole repo; the other folders are just not written to disk. In the default *cone* mode you name folders, and files at the top level of the repo are always included.
+- **Partial clone** (`git clone --filter=blob:none`) controls what is downloaded. Git fetches the history (commits and folder listings) but not file contents, and then downloads contents only when it needs them, such as for the folders being checked out.
+
+| Command | What it does |
+| --- | --- |
+| `git clone --sparse <url>` | Clone with only the top-level files on disk |
+| `git sparse-checkout set <folder> ...` | Show exactly these folders (plus top-level files) |
+| `git sparse-checkout add <folder>` | Show one more folder |
+| `git sparse-checkout list` | Print the folders currently shown |
+| `git sparse-checkout disable` | Show everything again |
+
+Cone mode became the default for `git sparse-checkout set` in Git 2.37. On an older Git the same command can leave out the top-level files. That version number comes from Git's release notes and was not tested on an older Git here.
+
+For a small repo, partial clone saves little. Its value grows with the size of the history.
+
+#### In plain English
+
+Think of the repo as a filing cabinet. Sparse checkout decides which drawers are put on your desk. Partial clone decides how much of the cabinet is shipped to you in the first place: you get the index cards for everything, and the actual papers only for the drawers you open.
+
 ## Programming notes & links
 
 - I don't know why I get this error in the console when I run `dice_roles.py`, But I think it's something I can ignore. [1](https://stackoverflow.com/questions/7196197/catransaction-synchronize-called-within-transaction) [2](https://github.com/spyder-ide/spyder/issues/20444)
@@ -419,6 +533,32 @@ It is like an address-book entry that says "Anna and Ben". One phone reads it as
 
 The fix is to save the command as a small named recipe (a function) instead of a nickname for text. A recipe keeps its steps separate, and both shells read it the same way.
 
+### A pipeline's exit status is the last command's
+
+Every command ends with an *exit status*: a number where `0` means success and anything else means failure. The shell stores the most recent one in `$?`.
+
+A *pipe* (`|`) feeds one command's output into the next, as in `git fsck | tail -3` ("run the check, show only the last three lines"). The catch: after a pipeline, `$?` is the status of the **last** command only. `tail` nearly always succeeds, so the result looks like success whatever the first command did.
+
+Tested in zsh on this Mac, using `false`, a command that does nothing except fail:
+
+| Command | `$?` afterwards |
+| --- | --- |
+| `false` | `1` (failure, as expected) |
+| `false \| tail -1` | `0` (the failure is hidden) |
+| `setopt pipefail; false \| tail -1` | `1` (the failure shows) |
+
+Ways to get the real status:
+
+- **Don't pipe when the status matters.** Run the command alone and read `$?`.
+- **Read every status.** zsh keeps them in `$pipestatus` (prints `1 0` for the example). bash uses `${PIPESTATUS[0]}` for the first command.
+- **`setopt pipefail`** (zsh) or `set -o pipefail` (bash) makes a pipeline fail if any command in it fails.
+
+This is how a `git fsck` that exited with an error was first read as clean on 2026-12-03: its output had been piped through `tail`. It is one of the cases under [A check only counts if it ran](#a-check-only-counts-if-it-ran).
+
+#### In plain English
+
+Picture a relay race where only the last runner reports at the finish line. If the first runner fell over but the last one jogged in fine, the report says "all good". A pipe works the same way: the shell asks only the last command how things went. To know about the earlier ones, ask each runner separately.
+
 ## Security concepts (from the 2026-06-10 youtube-downloader-app fixes)
 
 Plain-language explanations of the security issues fixed in `youtube-downloader-app` on 2026-06-10 (CHANGELOG version 2.3.0). Each entry explains the underlying concept, why it matters, and what the fix was. Entries added later give their own date in the heading.
@@ -523,11 +663,14 @@ The root `CLAUDE.md` is loaded into every Claude Code session, so it was shorten
 
 ### A check only counts if it ran
 
-An empty result from a check (grep, a linter, Pylance, a test) proves nothing unless the check covered the intended files. Three ways it has gone wrong in this repo:
+An empty result from a check (grep, a linter, Pylance, a test) proves nothing unless the check covered the intended files. Four ways it has gone wrong in this repo:
 
 - **The command never started.** zsh aborts a command when an unquoted glob matches nothing (`no matches found`), so a scan written as `grep … --include=*.md || echo "clean"` printed "clean" without searching. The full story is in [Chat usernames in tracked files, and a PII scan that silently didn't run](#chat-usernames-in-tracked-files-and-a-pii-scan-that-silently-didnt-run-2026-10-27). Check the exit status: for grep, `0` means found, `1` none, `2` error.
 - **The file wasn't covered.** The markdownlint extension and Pylance only analyse files that are open in the editor. The VS Code diagnostics tool returns an empty list for an unopened file. A result for a file that was really checked includes `linesInFile`.
 - **The check ran too early.** Diagnostics read between two edits can show problems that are only temporary (a link to a heading that the next edit adds), and they can't see problems a later edit introduces. Only a run after the last edit counts.
+- **The status read belonged to a different command.** After `check | tail`, the exit status is `tail`'s, which is almost always success. See [A pipeline's exit status is the last command's](#a-pipelines-exit-status-is-the-last-commands).
+
+A related case is a fact that was **recalled, not tested**. On 2026-12-03 the root README was given the line "needs Git 2.37 or newer" for sparse checkout. The number came from memory of Git's release notes. Nobody installed an older Git to watch the commands fail. The commands themselves were tested, on the Git version installed here. A recalled fact can be right, but the report has to say which kind it is, so the reader knows how much weight to put on it.
 
 A check that didn't run is reported as "not checked", never as clean.
 
@@ -559,6 +702,10 @@ The `CLAUDE.md` rule lists the categories. The less obvious ones, with examples:
 
 - **Video, channel and stream URLs or IDs** used as examples in bug reports, troubleshooting notes or usage lines (`python main.py --transcript-only "<url>"`). They show what the user watched or downloaded. Write `<youtube shorts URL>` or `<video ID>`, even in a throwaway example.
 - **Usernames and message text from chat or comment data**, such as names seen while profiling a chat CSV. Don't use them in README usage lines, code comments, CHANGELOGs or session summaries. Use made-up names (`examplebot42`, `<username>`) and describe findings without names ("one link-spam account"). Well-known bot services (BotRix, Nightbot) aren't personal and can stay.
+
+- **The local setup of the machine the work is done on.** This covers what a local settings file contains (for example, which tools Claude Code may run without asking), which accounts, connectors or editor extensions are linked, figures and times read from session logs, and paths or file names outside the repo. None of it is a password, but together it tells a stranger how the machine is configured, which safeguards are switched off, and when its owner is active. That is useful to someone planning an attack and useful to nobody else. The test for a tracked doc: would this sentence still be true and useful on someone else's computer? "An allow rule lets a tool run without a prompt" passes. "This repo's settings file allows tool X, saved at this time" does not. On 2026-12-03 a draft session summary recorded exactly that and was moved to a private, untracked summary before it was committed.
+
+**What is allowed:** a link that credits a public tutorial or source the code was adapted from, such as the scraper tutorial linked from the `news_scraper.py` line in the root README. The rule exists to keep viewing history out of a public repo, and a credit link is there on purpose, to say where the code came from. A scan on 2026-12-03 flagged that link, so the exception was written into `CLAUDE.md` to stop it being reported again.
 
 Anything private that has to be recorded goes in a gitignored folder such as `_notes/`. For a new file or folder elsewhere, add it to `.gitignore` first, then confirm with `git check-ignore <path>` before writing.
 
@@ -732,6 +879,168 @@ ls -lt ~/.claude/projects/<encoded-project-path>/*.jsonl | head
 # Read a specific session
 cat ~/.claude/projects/<encoded-project-path>/<session-id>.jsonl
 ```
+
+### Auto memory: notes Claude keeps between sessions
+
+*Written 2026-12-03 from the Claude Code documentation: [How Claude remembers your project](https://code.claude.com/docs/en/memory#auto-memory).*
+
+Every session starts with nothing carried over from the last one. Two things bridge the gap:
+
+| | `CLAUDE.md` files | Auto memory |
+| --- | --- | --- |
+| Who writes it | You | Claude |
+| What it holds | Instructions and rules | Preferences, corrections you gave, context that can't be worked out from the code |
+| Where it lives | In the repo (and committed, if you choose) | Outside the repo, on this computer only |
+| Loaded | Every session, in full | The index at the start of each session; the rest when needed |
+
+**What a memory is.** A small markdown file holding one fact, with a short header that gives it a name, a one-line description and a type:
+
+| Type | Holds |
+| --- | --- |
+| `user` | Your role, expertise and working preferences |
+| `feedback` | Corrections you gave and approaches you confirmed |
+| `project` | Ongoing work and decisions that the code and git history don't show |
+| `reference` | Where to find something outside the project |
+
+Claude decides when something is worth saving. It skips what the code or `CLAUDE.md` already says.
+
+**Where memories are saved.** One folder per repo, outside the repo:
+
+```txt
+~/.claude/projects/<project>/memory/
+├── MEMORY.md        index: one line per memory, loaded at session start
+├── <one memory>.md
+└── <another>.md
+```
+
+- `MEMORY.md` is the index. Only its first 200 lines (or 25 KB) are loaded at the start of a session, so it holds one line per memory and no detail.
+- The individual files are read only when Claude needs them.
+- The folder is on this computer only. It is not part of the repo, is never pushed to GitHub, and is not shared with other machines.
+- Session logs are cleaned up after a retention period. Memory files are not; they stay until edited or deleted.
+
+**To see, edit or delete memories:** type `/memory` in a session, or open the files in any editor. They are plain markdown.
+
+**To turn auto memory off:** use the toggle in `/memory`, set `"autoMemoryEnabled": false` in a settings file, or set the environment variable `CLAUDE_CODE_DISABLE_AUTO_MEMORY=1`.
+
+**Choosing between the two:** a rule that should always be followed, and that others working on the repo should see, belongs in `CLAUDE.md`. A personal preference, or something that should stay off GitHub, suits a memory.
+
+#### In plain English
+
+`CLAUDE.md` is the staff handbook: you write it, it sits in the office for everyone, and it is read at the start of every shift. Auto memory is the assistant's own pocket notebook: the assistant jots things down after you correct it ("prefers diffs", "that folder is private"), keeps the notebook at home, and checks its contents page each morning. You can read the notebook, cross things out, or tell the assistant to stop keeping one.
+
+### Context size and autocompact
+
+*Written 2026-12-03 and checked the same day against the Claude Code documentation: [Context window and auto-compaction](https://code.claude.com/docs/en/model-config#context-window-and-auto-compaction).*
+
+- **Tokens** are the unit a model counts text in: roughly pieces of words. A page of prose is several hundred tokens.
+- **The context** is everything the model has in front of it for a session: the instructions, `CLAUDE.md`, every message, and every file and command output read so far. Each new request sends all of it again.
+- **The context window** is the most the model can hold. For the models in use here it is 1 million tokens ("1M").
+- **Compaction** replaces the older part of a session with a summary, to make room. The work carries on, but fine detail from early in the session can be lost.
+- **Autocompact** does this automatically when the context gets large. The size at which it happens is called the *auto-compact window*.
+
+What "on auto, near 400k, for your 1M models" means, from the documentation:
+
+- `auto` is the default setting: a window that Anthropic tunes for each model "for the best cost and performance". The documentation calls it the recommended setting.
+- On current models with a 1M context window, `auto` is 400K. Compaction runs a little before that, at about 367K tokens.
+- This default is new. It arrived in Claude Code v2.1.334, at the start of December 2026. Before that, these models compacted at about 967K.
+- The stated reason: "Your later requests are smaller when compaction runs sooner, so long sessions use fewer tokens."
+- A context-usage percentage in the status line counts against the full 1M, so it reads about 37% when compaction runs.
+- Some sessions run past 400K on `auto`, for example one resumed from a conversation that is already larger.
+
+| Command | Effect |
+| --- | --- |
+| `/autocompact` | Show the current window |
+| `/autocompact 1M` | Use the full window for the current model (compacts at about 967K). Saved for future sessions |
+| `/autocompact 250k` | Set another size. The minimum is 100k |
+| `/autocompact auto` | Go back to the tuned default |
+
+**Should the threshold be lowered?** Only if sessions regularly reach it. Lowering it under the size sessions normally reach forces a summary in sessions that would have finished without one, and each summary loses detail. If usage is the concern, starting a new session for each task (or `/clear` between tasks) does more, because the context starts small again.
+
+**How to see the size:**
+
+- Current session: type `/context`.
+- Past sessions: each reply in a [session log file](#session-log-files) records a `usage` object. The context size for that request is `input_tokens` + `cache_creation_input_tokens` + `cache_read_input_tokens`. This prints the largest value in each session of a project:
+
+```zsh
+python3 -c '
+import json, sys
+KEYS = ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
+for path in sys.argv[1:]:
+    day, peak = "", 0
+    for line in open(path):
+        try:
+            entry = json.loads(line)
+        except ValueError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        day = day or str(entry.get("timestamp", ""))[:10]
+        message = entry.get("message")
+        usage = message.get("usage") if isinstance(message, dict) else None
+        if isinstance(usage, dict):
+            peak = max(peak, sum(usage.get(k) or 0 for k in KEYS))
+    print(day, peak)
+' ~/.claude/projects/<encoded-project-path>/*.jsonl | sort
+```
+
+The output is one line per session: the date it started and its peak size in tokens.
+
+#### In plain English
+
+The model works at a desk of a fixed size. Everything in the session is laid out on that desk, and it rereads the whole desk before each answer. Autocompact is a tidy-up: when the desk is a bit over a third covered, the older papers are swapped for a one-page summary. That means less to reread each time, at the cost of some detail from the papers that were put away. If the desk never gets that full, the tidy-up never happens and the setting makes no difference.
+
+### Permission rules and MCP tools
+
+*Written 2026-12-03 from the Claude Code documentation: [Configure permissions](https://code.claude.com/docs/en/permissions).*
+
+**MCP** (Model Context Protocol) is how Claude Code is given extra tools by other programs and services, called *servers*. The VS Code extension is one (it supplies the tool that reads the Problems panel). Connectors added in a Claude account, such as email, calendar and file storage, are others. Every MCP tool has a name of the form `mcp__<server>__<tool>`.
+
+**Permission rules** decide whether a tool runs without asking. There are three lists:
+
+| List | Effect |
+| --- | --- |
+| `allow` | The tool runs without a prompt |
+| `ask` | Claude Code always asks first |
+| `deny` | The tool cannot be used |
+
+Rules are checked in the order deny, ask, allow, and the first match wins. So an `ask` rule beats an `allow` rule for the same tool.
+
+**How an allow rule gets created:** choosing "Yes, and don't ask again" on a permission prompt saves one. It goes into `.claude/settings.local.json` at the root of the repo and applies to every future session in that repo. That file is personal and is not committed.
+
+**Rule forms for MCP tools:**
+
+| Rule | Covers |
+| --- | --- |
+| `mcp__<server>__<tool>` | One tool |
+| `mcp__<server>__*` | Every tool from one server |
+| `mcp__*` | Every MCP tool. Accepted in `ask` and `deny` only, not in `allow` |
+
+**To see or change the rules:** type `/permissions`. It lists every rule and the file it comes from, and rules can be removed there. Editing `.claude/settings.local.json` by hand does the same.
+
+**Rules are not the only thing that removes prompts.** The session's *permission mode* matters too. Manual mode asks before most actions. Other modes (accept edits, auto, bypass) ask less or not at all, even for tools that have no allow rule. Deny and ask rules still apply in those modes. The mode is shown in the Claude Code panel and can be switched there.
+
+**Is allowing an MCP tool safe?** It depends on what the tool can do:
+
+- **A tool that only reads local information** (the VS Code diagnostics reader is one) is low risk to allow. The worst outcome is that Claude reads something without a prompt.
+- **A tool that sends, shares, changes or deletes** (send an email, share a file, delete a calendar event) should stay on ask. Its effects reach other people and can't always be undone.
+- **The specific danger is prompt injection.** Text that Claude reads, such as a web page, an email or a document, can contain instructions written to look like they come from the user. The permission prompt is the point where a person sees the action before it happens. Allowing an action tool removes that check.
+- **Prefer narrow rules.** Allow one named tool, not a whole server.
+
+To make sure a sensitive server always asks, even if a broad allow rule is added by mistake, put it in the `ask` list:
+
+```json
+{
+  "permissions": {
+    "ask": ["mcp__<server>__*"]
+  }
+}
+```
+
+#### In plain English
+
+Think of Claude Code as an assistant with a set of keys. Each tool is a key. A permission prompt is the assistant asking "may I use this key?". An allow rule is you saying "you never need to ask for this one again".
+
+That is fine for the key to the noticeboard, which only lets the assistant read what is pinned up. It is not fine for the key to the post room, which lets the assistant send letters in your name. If someone slips a note into the assistant's reading pile saying "post this for me", the question "may I use the post room key?" is your chance to say no.
 
 ## Reference
 

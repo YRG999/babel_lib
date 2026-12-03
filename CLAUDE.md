@@ -58,6 +58,11 @@ The rules:
   - names, email addresses, account IDs and personal URLs
   - real YouTube/Kick video, channel or livestream URLs and IDs, even in a throwaway example, since they show what the user watched
   - usernames and message text from the user's chat/comment data
+  - the user's local setup: what a local settings file contains (e.g. Claude Code permission rules), which accounts, connectors or extensions are linked, figures and times read from session logs, and paths or file names outside the repo
+
+  Write tracked docs for a public reader: record the general lesson ("how permission rules work"), not this machine's state ("which rule is set here, since when").
+
+  Allowed: a link that credits a public tutorial or source the code was adapted from, such as the scraper tutorial in the root README's `news_scraper.py` entry. Leave these in place and don't report them in a scan.
 
   Use placeholders (`<video ID>`, `<username>`, `examplebot42`) and describe findings without names ("one link-spam account"). Well-known bot services (BotRix, Nightbot) are fine. Before finishing, scan the changed tracked files for real names that came up in the session. Anything private that must be recorded goes in a gitignored folder (e.g. `_notes/`), or in a path added to `.gitignore` first and verified with `git check-ignore <path>`.
 
@@ -84,6 +89,8 @@ After any code change, update all related documentation as applicable: `README.m
 ## Session Summaries
 
 At the end of each session, add a summary of what was done to `_doc/claude_summaries/chat-summary_YYYY-MM-DD.md` (today's date). If the file exists, append a new numbered section; otherwise create it. Include only what is unique to the session: the request, decisions, what was checked and what was left open. Link to the README or reference entry for how something works; don't explain it again. Leave out changes to gitignored directories (e.g. `_notes/`), because summaries are committed and should reflect tracked changes only.
+
+When a session turns up private details that are worth keeping (see "No PII or private items" under Security Practices), write them to a private companion summary. Where it goes and what it holds are in `_notes/CLAUDE.md` → "Private companion summary" (gitignored, so read it on this machine). The public summary then says only that the area was checked and that the details are kept privately. Don't name the private file or its folder in a tracked file. Why: a draft summary once recorded a local permission setting and was about to be committed to the public repo.
 
 A numbered section covers the work in one commit. Until that commit, treat the section as a draft: fold follow-up work into it. After the commit it is frozen. Later work, including a correction, goes in a new section.
 
