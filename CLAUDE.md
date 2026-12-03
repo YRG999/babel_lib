@@ -8,7 +8,7 @@ Each rule in this file has a short reason. Longer reasons and examples are in `_
 
 - **Look in the repo first.** When asked to explore or fix something, check existing project code and files before suggesting external tools or new approaches. Also check `_notes/TODO/todo_*.md` (gitignored) for open items in that area, such as an upstream bug to watch or a deferred fix.
 - **A check only counts if it ran.** Before reporting "no problems", confirm the check (grep, linter, Pylance, a test) covered the intended files: a meaningful exit status (grep: `0` found, `1` none, `2` error), no shell error, and `linesInFile` in VS Code diagnostics. Report a check that didn't run as "not checked", never as clean. Re-run checks after the last edit, because only the final run counts. Why: a scan that never started once passed as an all-clear.
-- **Show file changes as diffs.** Use the Edit tool by default, because it shows the user a diff. Use a script (`sed -i`, a `python` one-off) only when it is the better tool, e.g. the same change across many lines or files, where it is less error-prone than hand edits and can assert its own work. Don't avoid a script when it is the safer choice. When using one, say so first, then paste `git diff -- <path>` in the reply (for a gitignored file, copy it first and use `diff -u`). Why: the user reviews changes as diffs, and a description is not a substitute.
+- **Show file changes as diffs.** Use the Edit tool by default, because it shows the user a diff. Use a script (`sed -i`, a `python` one-off) when it is the safer tool, e.g. the same change across many lines or files. Then say so first and paste `git diff -- <path>` in the reply (for a gitignored file, copy it first and use `diff -u`). Why: the user reviews changes as diffs, and a description is not a substitute.
 
 ## Repository Overview
 
@@ -16,50 +16,19 @@ A collection of experimental Python scripts and utilities. The two most actively
 
 ## Setup
 
-```zsh
-python -m venv venv
-. venv/bin/activate
-pip install -r requirements.txt
-```
+Steps for the shared `venv/` are in the root `README.md`. External tools (`ffmpeg`, `playwright`, `bgutil-ytdlp-pot-provider`, the optional `venv-sabr/`) are set up in `youtube-downloader-app/README.md`. What to know when working here:
 
-After initial setup, only `. venv/bin/activate` is needed to reactivate.
-
-In VS Code, select `./venv/bin/python` as the interpreter, or Pylance reports false errors (e.g. on click-decorated functions). See `_doc/programming_notes.md`.
-
-External tools that need more than `pip install` (steps in `youtube-downloader-app/README.md`):
-
-- `ffmpeg` — `brew install ffmpeg` (video merging and `captions.py`).
-- `playwright` — also needs a one-time `playwright install firefox` (Kick live stream fallback).
-- `bgutil-ytdlp-pot-provider` — also needs a one-time build of its script at `~/bgutil-ytdlp-pot-provider`, with matching plugin and script versions (README Installation step 4). Without it, YouTube downloads fail with `HTTP Error 403: Forbidden` (missing PO token).
-- `venv-sabr/` (optional, gitignored) — separate virtualenv used only by `main.py --sabr` and `--sabr-comments-only`. It is a fallback for IPs where downloads are capped (e.g. VPN exits), normally not needed since yt-dlp 2026.08.19. Setup: README → "SABR downloads". Do NOT install bgutil in it.
-
-## Running Scripts
-
-Most scripts are run directly from their subdirectory:
-
-```zsh
-# Modern YouTube/Kick downloader
-python youtube-downloader-app/src/main.py "URL"
-
-# Live chat capture (prompts for the URL/ID if omitted; --cookies, --no-video)
-python ytdownload/livechat.py "URL"
-
-# Real-time transcription (Apple Silicon only)
-python ytdownload/captions.py
-
-# Directory comparison/sync
-bash dir_compare/dir_compare.sh <source> <dest> [--dry-run | --compare]
-```
-
-Quote URLs on the command line (see "Development Environment").
+- **Pylance needs `./venv/bin/python` as the VS Code interpreter,** or it reports false errors (`_doc/programming_notes.md`).
+- **YouTube `HTTP Error 403: Forbidden` usually means the bgutil PO token script is missing or its version doesn't match the plugin** (app README, Installation step 4).
+- **Never install bgutil in `venv-sabr/`.** It is a separate, gitignored virtualenv used only by `main.py --sabr`, a fallback that is normally not needed.
 
 ## Key Submodules
 
-One line each; the root `README.md` has the detail.
+One line each. Scripts are run directly (`python youtube-downloader-app/src/main.py "URL"`); each README has the commands and the detail.
 
 - `youtube-downloader-app/` — primary downloader for YouTube (video, metadata, transcripts, live chat) and Kick (VODs, live streams). Entry point `src/main.py`; output in `outputN/` and `kick_outputN/`. Has its own `CLAUDE.md`.
 - `ytdownload/` — live-stream tools: `livechat.py` (live chat via the YouTube Data API; key in `.env`, 10,000 quota units/day) and `captions.py` (live transcription, Apple Silicon only). Has its own `CLAUDE.md`.
-- `youtube-study/` — stand-alone tools, run manually on the downloaders' output and never imported by them: `analysis/`, `convertcsv/`, `word_frequency/`, and `organize/` (`rename_outputs.py` renames download folders to `<upload_date>_<timestamp>_<video_id>`; preview by default, `--apply` to rename).
+- `youtube-study/` — stand-alone tools, run manually on the downloaders' output and never imported by them: `analysis/`, `convertcsv/`, `word_frequency/`, `organize/`.
 - `dir_compare/dir_compare.sh` — copies files missing in a destination; `--dry-run` previews, `--compare` reports both directions.
 - `browser_history/` — exports Chrome browsing history from its SQLite DB to CSV.
 - Small stand-alone scripts: `encodeDecodeImage/`, `games/`, `wordplay/`, `other/`, `radius/`.
@@ -96,10 +65,12 @@ The rules:
 
 See [README.md § Additional documentation](README.md#additional-documentation) for the doc file index (`_doc/programming_notes.md`, `_doc/programming_reference.md`, `_doc/README.md`).
 
+- **Why the docs are detailed:** the user is not a coder by trade and uses the docs to learn. Keep full explanations and every "In plain English" section. Cut copies, never explanation.
+- **One home for each fact.** Explain it fully in one place; elsewhere give one line and a link. The test: "if this changes, how many files must I edit?" Homes: how a tool works → its README; something true in general → `programming_reference.md`; a problem and its fix → `programming_notes.md`; what was done, decided and checked on a date → the session summary; one line per change → the CHANGELOG. `CLAUDE.md` holds rules and one-line pointers and never repeats a README (a new tool is added to a list by name only), because it is loaded into every session. Why: one rule changed on the day it was written and needed edits in four files.
 - **Entries in `programming_notes.md` and `programming_reference.md`:** give a technical explanation, then an `### In plain English` subsection that explains the same thing without jargon, with an everyday analogy where it helps.
-- **Markdown linting is the markdownlint VS Code extension** (configured by the repo-root `.markdownlint.json`), not a terminal command or Python package. Read its results with the VS Code diagnostics tool. It only checks files that are open in the editor, so ask the user to open the changed `.md` files first, and trust an empty result only if it includes `linesInFile`.
-- **Cross-linking within a markdown file:** link to a real heading with `[text](#slug)`; GFM builds the slug by lowercasing the heading, stripping punctuation and turning spaces into hyphens. Never add an `<a id="...">` anchor (it trips markdownlint MD033); make the target a heading instead. A heading owns everything up to the next heading of the same or a higher level, so place a new one where it won't take over unrelated content.
-- **No directional references ("above", "below", "earlier", "later in this file"):** they fail for screen-reader users and anyone arriving from a search result or a heading link. Name the target, and link it when it's a heading elsewhere: `see [SABR downloads](#sabr-downloads---sabr)`, not `see "SABR downloads" below`. This applies to all docs, including session summaries. Quoting the words themselves, as in this rule, is fine.
+- **Markdown linting is the markdownlint VS Code extension** (configured by the repo-root `.markdownlint.json`), not a terminal command or Python package. Read its results with the VS Code diagnostics tool. It only checks files that are open in the editor, so ask the user to open the changed `.md` files first.
+- **Cross-linking within a markdown file:** link to a real heading with `[text](#slug)`. Never add an `<a id="...">` anchor (it trips markdownlint MD033); make the target a heading instead, placed where it won't take over unrelated content.
+- **No directional references ("above", "below", "earlier", "later in this file")** in any doc, including session summaries: they fail for screen-reader users and anyone arriving from a search result or a heading link. Name the target, and link it when it's a heading elsewhere. Quoting the words themselves, as in this rule, is fine.
 
 ## After Every Change
 
@@ -112,11 +83,11 @@ After any code change, update all related documentation as applicable: `README.m
 
 ## Session Summaries
 
-At the end of each session, add a summary of what was done to `_doc/claude_summaries/chat-summary_YYYY-MM-DD.md` (today's date). If the file exists, append a new numbered section; otherwise create it. Include only what is unique to the session. Leave out changes to gitignored directories (e.g. `_notes/`), because summaries are committed and should reflect tracked changes only.
+At the end of each session, add a summary of what was done to `_doc/claude_summaries/chat-summary_YYYY-MM-DD.md` (today's date). If the file exists, append a new numbered section; otherwise create it. Include only what is unique to the session: the request, decisions, what was checked and what was left open. Link to the README or reference entry for how something works; don't explain it again. Leave out changes to gitignored directories (e.g. `_notes/`), because summaries are committed and should reflect tracked changes only.
 
-A new summary file gets a one-line row in the `claude_summaries/` table in `_doc/README.md`. Keep the row to topic phrases, so the table stays a scan list and doesn't repeat the summary:
+A numbered section covers the work in one commit. Until that commit, treat the section as a draft: fold follow-up work into it. After the commit it is frozen. Later work, including a correction, goes in a new section.
 
-- One to three short phrases separated by semicolons, about 12 words in total (e.g. `Limit and resume channel downloads (2.7.0)`).
-- Name the area worked on. Leave out option names, function names, file paths, error-message text and explanations; those are found by searching the summary files.
-- A released version may be added as a short tag in parentheses.
-- When a later session on the same date adds a new topic, add one short phrase to the existing row instead of a new row.
+A new summary file gets a one-line row in the `claude_summaries/` table in `_doc/README.md`. The table is a scan list, so the row doesn't repeat the summary:
+
+- One to three short topic phrases separated by semicolons, about 12 words in total, with an optional version tag (e.g. `Limit and resume channel downloads (2.7.0)`). Name the area worked on; leave out option names, function names, file paths and error text.
+- A later section on the same date adds one short phrase to the existing row, not a new row.

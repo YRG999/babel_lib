@@ -584,7 +584,40 @@ What decides whether a PII scan can be trusted:
 - **It searched for the right words.** A scan finds only the terms it is given. The 2026-12-02 scan for `rename_outputs.py` searched the seven changed tracked files for the names of the download group folders and for the 110 video IDs in the tool's preview of the real folders, and found none. It did not search for video titles or channel names, because none had been read or printed during that session. If a session does print such text, those words have to be added to the search.
 - **It ran after the last edit.**
 
-The editor-based checks are the reverse case. The markdownlint extension and Pylance analyse only open files, and the VS Code diagnostics tool returns an empty list for a file that is not open. That is why `CLAUDE.md` says to ask for changed `.md` files to be opened before reading lint results, and to trust an empty result only when it includes `linesInFile`.
+The editor-based checks are the reverse case: they see only open files. How to tell whether such a check really covered a file is in [A check only counts if it ran](#a-check-only-counts-if-it-ran).
+
+### One home for each fact
+
+Added on 2026-12-02, after a review of the `rename_outputs.py` commit. About 70% of that commit's words were documentation, and several facts were explained in full in more than one file.
+
+**The test:** "if this changes, how many files must I edit?" It was not a guess. The rule for the Kick ID in folder names changed once on the day it was written, and the change needed edits in four files: the script, the tool's README, its CHANGELOG and the session summary.
+
+**The pattern:** explain a thing fully in one place. Everywhere else, give one line and a link. A pointer stays true when the detail changes. A second explanation has to be found and updated, and the one that is missed becomes wrong without anyone noticing.
+
+**Where each kind of fact lives:** the list is part of the rule, so its home is the root `CLAUDE.md` → "Documentation" ("One home for each fact"). It is not repeated here.
+
+**When a fact fits two homes.** The list settles the easy cases. These are the harder ones, with how each was settled:
+
+- **A general lesson found while fixing a specific bug: split it.** The story of the bug goes in `programming_notes.md`, and the general fact goes in `programming_reference.md`, with a link from the notes entry to the reference entry. Example: the folder-renaming script needed a check before each rename. Why this script needed it is in the notes entry. How `os.rename` behaves on any Mac is in [`os.rename` replaces an empty folder without an error](#osrename-replaces-an-empty-folder-without-an-error). Neither repeats the other.
+- **A design decision: it depends on who needs it.** If someone using the tool needs it to understand what the tool does or prints, it goes in the README. If only someone changing the code needs it, a comment next to that code is its home, and no doc needs to repeat it. Example: `rename_outputs.py` renames the deepest folders first. A user never sees that, so it lives in a code comment. That two folders holding the same video get `_2` is something a user does see, so it is in the README.
+- **A decision that was later changed: current rule in one place, history in another.** The README states only the rule as it is now. The session summary keeps the history, because what was decided on a date is its own material. The CHANGELOG records the change once a version has been released. Example: the Kick ID in folder names was first the full ID and became the last 12 characters the same day. The README gives the 12-character rule, and the summary for 2026-12-02 says it replaced the earlier decision.
+- **Something true for one tool, learned the hard way: story in the notes, result in the README.** How the problem was found and fixed goes in `programming_notes.md`. If the fix changed something a user can see, the README gets one line stating the new behaviour, without the story. Example: two runs of `rename_outputs.py` in the same second used to crash on the undo log's name. The story is in the notes entry. The README says only that a second log gets `-2` on the end.
+
+When none of these fits, ask who will look for the fact and where they will look first. Someone using a tool opens its README. Someone who hits an error searches the notes. Someone changing the code reads the comments beside it. Put the full explanation where that reader looks, and link from the other place.
+
+**What the review found, as examples:**
+
+- The session summary explained how the tool works (the order of renames, the ID check, why the Kick ID is cut where it is). The README already said so. A summary's own material is what happened on the day: the request, the decisions, the checks. It should link to the rest.
+- A new reference entry ended by restating an entry four headings away. It now links to it.
+- The `CLAUDE.md` line for `youtube-study/` described what the new tool does. `CLAUDE.md` is loaded into every session, so each word there costs a little every time. It holds rules and pointers. A new tool is added to a list by name, and the README describes it.
+
+**What is not duplication:**
+
+- A CHANGELOG line that restates a feature in one sentence. That is what a changelog is for.
+- A one-line pointer with a link.
+- An "In plain English" section. It explains the same thing a second time on purpose, in different words, for a different reader.
+
+**Why the docs are detailed in the first place:** the user is not a coder by trade, values documentation and uses it to learn. So the aim of this rule is fewer copies, not less explanation. When trimming, cut the second copy and keep the fuller one, and never cut a plain-English section to save space.
 
 ### In plain English
 
@@ -593,6 +626,10 @@ The editor-based checks are the reverse case. The markdownlint extension and Pyl
 The rules covered here come down to four habits. Make sure a safety check really looked before believing "nothing found", like checking a smoke detector has a battery. Show changes as a before-and-after comparison, so they can be reviewed at a glance. Write documents so they still make sense to someone who lands in the middle of the page or has it read aloud. And keep real names and viewing history out of anything that will be published.
 
 On which checks need a file open: there are two kinds of checker. Search tools run in the terminal work like someone going to the filing cabinet and reading the saved page, so it makes no difference whether the page is also open on your desk. The spelling-and-style checkers built into the editor (markdownlint for documents, Pylance for code) only look at pages that are open on the desk. The search for private names is the first kind, so files don't need to be open for it. Its weak point is different: it only finds the names it was told to look for.
+
+On one home for each fact: think of a family recipe. If it is written out in full in three notebooks and you later change the amount of salt, you have to remember all three, and the one you forget is now wrong. It is better to write it out once and have the other notebooks say "see the blue notebook, page 12". The explanations themselves stay as long as they need to be, because they are how you learn the project. The rule only removes the extra copies.
+
+Sometimes one event really does belong in two notebooks, because it holds two different things. Say a cake burned because the oven runs hot. The story of that evening goes in the kitchen diary. The corrected temperature goes on the recipe card. The diary says "see the recipe card", and neither one tells the other's part. When it is not clear which notebook something belongs in, think about who will go looking for it. The person baking the cake reads the recipe card, and the person wondering what went wrong last month reads the diary.
 
 ## Claude Code
 

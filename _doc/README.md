@@ -46,7 +46,7 @@ This table is a scan list: each row names the topics only. The detail is in the 
 | `chat-summary_2026-11-28.md` | Limit and resume channel downloads (2.7.0) |
 | `chat-summary_2026-11-30.md` | Security practices review; livechat video ID check (3.3.1); shorter summary index and `CLAUDE.md` |
 | `chat-summary_2026-12-01.md` | Livechat cookie and chat-only flags (3.4.0); outdated yt-dlp found no formats |
-| `chat-summary_2026-12-02.md` | Rename download folders by date, timestamp and video ID (organize 1.0.0); notes on rename and zsh pitfalls |
+| `chat-summary_2026-12-02.md` | Rename download folders by date, timestamp and video ID (organize 1.0.0); rename and zsh pitfalls; one-home rule for docs |
 
 ### `2024/`
 

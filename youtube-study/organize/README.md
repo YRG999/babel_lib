@@ -75,7 +75,7 @@ When two folders in the same parent folder hold the same video, the second gets 
 
 ### Undo
 
-`--apply` writes `rename_log_<date>_<time>.csv` in `ROOT`, with one `old_path,new_path` row per rename. `--undo` reads that file and renames each folder back, newest rename first. It refuses a row if the renamed folder is missing or the original name is in use again.
+`--apply` writes `rename_log_<date>_<time>.csv` in `ROOT`, with one `old_path,new_path` row per rename. If a log with that name already exists, the new one gets `-2` on the end, so a log is never overwritten. `--undo` reads that file and renames each folder back, newest rename first. It refuses a row if the renamed folder is missing or the original name is in use again.
 
 When several runs have been applied, undo the newest log first.
 
