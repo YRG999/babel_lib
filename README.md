@@ -309,6 +309,8 @@ See <https://github.com/yt-dlp/yt-dlp/issues/8290#issuecomment-1753826148>.
 
 ### Kick
 
+For live streams, see [youtube-downloader-app → Live streams](youtube-downloader-app/README.md#live-streams--mainpy). This section covers replays.
+
 Simple option:
 
 ```zsh

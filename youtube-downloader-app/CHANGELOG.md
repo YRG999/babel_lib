@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.7.1] - 2026-12-05
+
+### Fixed
+
+- Kick VOD downloads failed with `Request failed after 5 attempts: 405 Client Error: Method Not Allowed`: Kick stopped serving `GET kick.com/api/v1/video/{uuid}`, and the old channel list's `source` playlist field is now empty. `kick_vod_downloader.py` now reads the VOD's details from the channel's video list on `web.kick.com` (new `fetch_channel_id()`, `find_vod()`), which uses the same IDs as browser URLs, and downloads the video with yt-dlp from the VOD page URL. Old-style IDs are matched to the new list by start time (new `legacy_start_time()`, replacing `resolve_legacy_uuid()`). A VOD that is still live now stops with a pointer to `main.py`. `metadata.json` now holds the VOD's entry from that list. See `_doc/programming_notes.md` → "Kick VOD 405 Method Not Allowed".
+- `fetch_with_retry()` raises at once on `405`, as on `404`, instead of retrying a permanent error four times.
+
 ## [2.7.0] - 2026-11-28
 
 ### Added

@@ -2,6 +2,7 @@
 
 *Troubleshooting log — add new entries here when you encounter and solve a specific problem. Include: date, problem, cause, fix, and references, plus an "In plain English" subsection explaining it without jargon. For reference tables, API links, and conceptual notes organized by topic, use [programming_reference.md](programming_reference.md).*
 
+- [Kick VOD "405 Method Not Allowed": Kick retired the video details endpoint](#kick-vod-405-method-not-allowed-kick-retired-the-video-details-endpoint)
 - [Local Git folder was 749 MB: a staged video that was never committed](#local-git-folder-was-749-mb-a-staged-video-that-was-never-committed)
 - [rename_outputs.py: undo log crash and a stale log message, found in testing](#rename_outputspy-undo-log-crash-and-a-stale-log-message-found-in-testing)
 - [YouTube "No video formats found" with cookies: outdated yt-dlp in the venv](#youtube-no-video-formats-found-with-cookies-outdated-yt-dlp-in-the-venv)
@@ -24,6 +25,23 @@
 - [VS Code black screen UI](#vs-code-black-screen-ui)
 - [Update GitHub CLI passphrase & add once](#update-github-cli-passphrase--add-once)
 - [yt-dlp downloading audio-only webm](#yt-dlp-downloading-audio-only-webm)
+
+## Kick VOD "405 Method Not Allowed": Kick retired the video details endpoint
+
+- *Sat, Dec 5, 2026*
+- **Session:** [chat-summary_2026-12-05.md](claude_summaries/chat-summary_2026-12-05.md)
+
+**Problem:** every `kick_vod_downloader.py` run failed before downloading anything, with `Error: Request failed after 5 attempts: 405 Client Error: Method Not Allowed for url`. Recording the same VOD with `yt-dlp "<master.m3u8 URL>"` from DevTools worked.
+
+**Cause:** the script's first request, `GET kick.com/api/v1/video/{uuid}`, now returns `405` with the header `Allow: DELETE`, for real and made-up IDs alike: Kick no longer serves reads there. The old channel list `kick.com/api/v2/channels/{slug}/videos` still answers, but its `source` playlist field is now empty for every VOD, so the v2.6.2 fix in [Kick VOD "Requested resource not found": yt-dlp now needs UUIDv7](#kick-vod-requested-resource-not-found-yt-dlp-now-needs-uuidv7) had nothing to pass yt-dlp. The retry loop only stopped early on `404`, so a permanent `405` took four retries (about 15 s) to surface. Endpoints that still work, checked with a public channel: `GET web.kick.com/api/v1/channels/{channel_id}/videos` (keyed by the new-style IDs in browser URLs, with `title`, `start_time`, `duration` in seconds, `channel.id`, `is_live`; it listed about 30 days of VODs, matching each entry's `original_expires_at`), yt-dlp's `kick:vod` extractor on a new-style page URL, and the unchanged chat history API. `web.kick.com/api/v1/videos/{id}` (the thumbnail path without `/thumbnail`) is not a details endpoint: `404`.
+
+**Fix (v2.7.1):** `kick_vod_downloader.py` looks up the channel ID (`kick.com/api/v2/channels/{slug}`), then finds the VOD in the newer list by its new-style ID. An old-style ID is first looked up in the old list for its start time, then matched in the newer list within 5 s. The video is downloaded with yt-dlp from `kick.com/<channel>/videos/<new-style ID>`. A VOD still marked `is_live` stops with a message to use `main.py` with the channel URL. `fetch_with_retry()` now raises at once on `405`, as it does on `404`.
+
+### In plain English
+
+Before downloading a Kick video, the downloader asks Kick for the video's details: when the stream started, how long it ran and which channel it belongs to. The chat download needs those details. Kick closed the counter that used to answer that question. A "405" is Kick saying "this counter exists, but it doesn't take this kind of request any more". Because the downloader didn't know that this answer is final, it asked four more times before giving up.
+
+The fix asks a different counter: the channel's list of recent videos, which has the same details. That list also uses the same video number as the address in your browser, so the browser address can be passed straight in again. The video itself is fetched by yt-dlp, which already knows Kick's current system. And a "405" now stops the downloader at once.
 
 ## Local Git folder was 749 MB: a staged video that was never committed
 

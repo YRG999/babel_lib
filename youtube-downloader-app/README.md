@@ -337,15 +337,20 @@ python src/main.py [OPTIONS] "URL"
 python src/kick_vod_downloader.py [OPTIONS] "URL"
 ```
 
-`URL` must be a Kick VOD URL containing a UUID:
+`URL` is the VOD's address as your browser shows it:
 
 ```text
 https://kick.com/username/videos/xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx
 ```
 
-Both Kick video ID formats are accepted: legacy UUIDs (v4) are used directly, and new-style UUIDs (v7, as shown in Kick's current frontend URLs — they start with the timestamp, e.g. `019f...`) are resolved automatically via the channel's videos listing. Because that listing only returns a channel's 30 most recent VODs, a new-style URL for an older VOD cannot be resolved — the script will say so explicitly.
+How it works:
 
-The video is downloaded from the direct HLS playlist (`source` in the VOD metadata), not through yt-dlp's Kick extractor, because that extractor (yt-dlp ≥ 2026.10.26) only accepts new-style IDs. The script prints `Video source: HLS playlist ...` so you can see which path it took.
+- **Details:** the script finds the VOD in the channel's list of videos on Kick, which gives the title, start time, length and channel ID that the chat download needs. That list covers the VODs Kick still keeps (about 30 days), so an expired or deleted VOD stops with a message saying so.
+- **ID styles:** browser URLs use new-style IDs (UUIDv7, which start with a timestamp, e.g. `019f...`). Old-style IDs (UUIDv4) from saved links still work: the script matches them to the new ID by start time.
+- **Video:** downloaded by yt-dlp's Kick support from the VOD page URL. The script prints `Video source: ...` with the URL it used.
+- **Still live:** if the stream hasn't ended, there is no VOD yet; the script says so. Record it with [Live streams](#live-streams--mainpy) instead.
+
+If the script fails but the VOD plays in your browser, you can still get the video with `yt-dlp "<master.m3u8 URL>"`, using the DevTools steps in [Live streams](#live-streams--mainpy).
 
 | Option | Description |
 | --- | --- |
@@ -377,7 +382,7 @@ Output is written to a new `kick_outputN/` folder:
 
 | File | Contents |
 | --- | --- |
-| `metadata.json` | Raw VOD metadata from the Kick API |
+| `metadata.json` | The VOD's entry from Kick's channel video list |
 | `<title>_chat.csv` | Chat messages (vod_offset, timestamp, username, user_id, message, type, badges, color, amount, message_id, metadata) |
 | `<title>_chat.ndjson` | Raw chat messages, one JSON object per line |
 | `<title>.mp4` | Downloaded video (unless `--chat-only`) |

@@ -8,14 +8,20 @@ import re
 import subprocess
 import time
 from datetime import datetime, timezone, timedelta
-from urllib.parse import urlsplit
 
 import click
 import requests
 
-KICK_VIDEO_API = "https://kick.com/api/v1/video/{uuid}"
-KICK_CHANNEL_VIDEOS_API = "https://kick.com/api/v2/channels/{slug}/videos"
+# Kick retired GET on the old single-video endpoint (kick.com/api/v1/video/{uuid}
+# now answers 405, Allow: DELETE). VOD details come from the channel's video list
+# instead. The newer list (web.kick.com) uses the same new-style IDs as browser
+# URLs; the older one (kick.com/api/v2) is kept only to map old-style IDs.
+KICK_CHANNEL_API = "https://kick.com/api/v2/channels/{slug}"
+KICK_CHANNEL_VODS_API = "https://web.kick.com/api/v1/channels/{channel_id}/videos"
+KICK_LEGACY_VODS_API = "https://kick.com/api/v2/channels/{slug}/videos"
+KICK_VOD_PAGE = "https://kick.com/{slug}/videos/{vod_id}"
 KICK_CHAT_API = "https://web.kick.com/api/v1/chat/{channel_id}/history"
+START_TIME_MATCH_SECS = 5
 CHAT_WINDOW_SECS = 5
 DEFAULT_CHAT_DELAY_MS = 300
 REQUEST_TIMEOUT = 30
@@ -51,10 +57,16 @@ def fetch_with_retry(url: str, params: dict | None = None) -> dict:
                 click.echo(f"  Rate limited — waiting {wait}s...", err=True)
                 time.sleep(wait)
                 continue
+            # 404 and 405 are permanent: retrying can't help. Other 4xx, such as
+            # a Cloudflare 403, can be transient, so those still go through the
+            # retry loop.
             if resp.status_code == 404:
-                # Permanent — retrying can't help (other 4xx like Cloudflare 403
-                # can be transient, so those still go through the retry loop).
                 raise KickNotFoundError(f"404 Not Found: {url}")
+            if resp.status_code == 405:
+                raise click.ClickException(
+                    f"405 Method Not Allowed: {url} — Kick no longer serves this "
+                    "endpoint, so the script needs updating."
+                )
             resp.raise_for_status()
             return resp.json()
         except requests.RequestException as e:
@@ -64,38 +76,56 @@ def fetch_with_retry(url: str, params: dict | None = None) -> dict:
     raise click.ClickException(f"Still rate-limited after {MAX_RETRIES} attempts: {url}")
 
 
-def resolve_legacy_uuid(slug: str, url_uuid: str) -> str:
-    """Map a new-style UUIDv7 video ID to the legacy UUIDv4 the v1 API accepts.
-
-    UUIDv7 embeds its creation time (ms since epoch) in the first 48 bits, which
-    matches the VOD's livestream start_time in the channel's videos listing. The
-    listing only returns the latest 30 VODs and does not paginate.
-    """
-    ts_ms = int(url_uuid.replace("-", "")[:12], 16)
-    target = datetime.fromtimestamp(ts_ms / 1000, tz=timezone.utc)
-
-    listing = fetch_with_retry(KICK_CHANNEL_VIDEOS_API.format(slug=slug))
-    best_uuid, best_diff = None, None
-    for item in listing:
-        legacy = (item.get("video") or {}).get("uuid")
-        start = item.get("start_time")
-        if not legacy or not start:
-            continue
-        try:
-            diff = abs((parse_kick_datetime(start) - target).total_seconds())
-        except click.ClickException:
-            continue
-        if best_diff is None or diff < best_diff:
-            best_uuid, best_diff = legacy, diff
-
-    if best_uuid is None or best_diff is None or best_diff > 5:
+def fetch_channel_id(slug: str) -> int:
+    """Look up the numeric channel ID that the video list and chat APIs need."""
+    try:
+        data = fetch_with_retry(KICK_CHANNEL_API.format(slug=slug))
+    except KickNotFoundError:
         raise click.ClickException(
-            f"Could not resolve video ID {url_uuid} for channel {slug!r}. "
-            "The VOD may be deleted or expired, or it is older than the channel's "
-            "latest 30 VODs (Kick's listing doesn't go back further). "
-            "Check that the URL still plays in a browser."
-        )
-    return best_uuid
+            f"Kick channel {slug!r} not found. Check the channel name in the URL."
+        ) from None
+    channel_id = data.get("id") if isinstance(data, dict) else None
+    if not isinstance(channel_id, int):
+        raise click.ClickException(f"Kick returned no channel ID for {slug!r}.")
+    return channel_id
+
+
+def legacy_start_time(slug: str, legacy_id: str) -> datetime:
+    """Find the start time of an old-style (UUIDv4) VOD ID in the older video list.
+
+    The newer list only knows new-style IDs, so an old-style ID is matched to its
+    VOD by start time instead.
+    """
+    listing = fetch_with_retry(KICK_LEGACY_VODS_API.format(slug=slug))
+    for item in listing if isinstance(listing, list) else []:
+        if (item.get("video") or {}).get("uuid") == legacy_id and item.get("start_time"):
+            return parse_kick_datetime(item["start_time"])
+    raise click.ClickException(
+        f"Could not find old-style video ID {legacy_id} in {slug!r}'s video list. "
+        "Open the video in a browser and retry with the URL from the address bar."
+    )
+
+
+def find_vod(channel_id: int, vod_id: str | None = None,
+             start_dt: datetime | None = None) -> dict:
+    """Return the VOD's entry from the channel's video list, by ID or by start time."""
+    listing = fetch_with_retry(KICK_CHANNEL_VODS_API.format(channel_id=channel_id))
+    items = listing.get("data") if isinstance(listing, dict) else None
+    for item in items if isinstance(items, list) else []:
+        if vod_id and item.get("id") == vod_id:
+            return item
+        if start_dt and item.get("start_time"):
+            try:
+                diff = abs((parse_kick_datetime(item["start_time"]) - start_dt).total_seconds())
+            except click.ClickException:
+                continue
+            if diff <= START_TIME_MATCH_SECS:
+                return item
+    raise click.ClickException(
+        f"Video {vod_id or start_dt} is not in the channel's list of VODs. It may "
+        "be deleted, expired (Kick keeps VODs for about 30 days), subscriber-only "
+        "or private. Check that the URL still plays in a browser."
+    )
 
 
 def parse_kick_datetime(s: str) -> datetime:
@@ -240,7 +270,7 @@ def main(url, video_only, chat_only, chat_delay):
         python src/kick_vod_downloader.py "https://kick.com/username/videos/UUID"
 
     Outputs to a new kick_outputN/ folder:
-      - metadata.json        Raw VOD metadata from Kick API
+      - metadata.json        The VOD's entry from Kick's channel video list
       - <title>_chat.ndjson  Raw chat messages (one JSON object per line)
       - <title>_chat.csv     Chat in CSV (timestamp, username, message, type, badges, ...)
       - <title>.mp4          Video (unless --chat-only)
@@ -250,61 +280,43 @@ def main(url, video_only, chat_only, chat_delay):
 
     chat_delay = max(100, chat_delay)
 
-    slug, uuid = parse_vod_url(url)
-    click.echo(f"VOD UUID: {uuid}")
+    slug, vod_id = parse_vod_url(url)
+    click.echo(f"VOD ID: {vod_id}")
 
     click.echo("Fetching VOD metadata...")
-    try:
-        meta = fetch_with_retry(KICK_VIDEO_API.format(uuid=uuid))
-    except KickNotFoundError:
-        # New-style URLs carry a UUIDv7 the v1 API doesn't know; map it to the
-        # legacy UUIDv4 via the channel's videos listing.
-        click.echo("  New-style Kick video ID — resolving legacy UUID via channel listing...")
-        uuid = resolve_legacy_uuid(slug, uuid)
-        click.echo(f"  Legacy UUID: {uuid}")
-        meta = fetch_with_retry(KICK_VIDEO_API.format(uuid=uuid))
+    channel_id = fetch_channel_id(slug)
+    if vod_id[14] == "7":  # UUID version digit: 7 = new-style ID, as in browser URLs
+        meta = find_vod(channel_id, vod_id=vod_id)
+    else:
+        click.echo("  Old-style video ID — matching it to the new ID by start time...")
+        meta = find_vod(channel_id, start_dt=legacy_start_time(slug, vod_id))
+        click.echo(f"  New-style ID: {meta.get('id')}")
 
-    # yt-dlp's kick:vod extractor (>= 2026.10.26) calls the playback API, which only
-    # accepts UUIDv7 IDs, so a legacy-UUID kick.com URL fails with NOT_FOUND.
-    # meta["source"] is the direct HLS master.m3u8 and works for either ID style.
-    source = meta.get("source")
-    url_is_uuidv7 = parse_vod_url(url)[1][14] == "7"  # version nibble
-    video_url = None
-    if source and source.startswith("https://"):
-        video_url = source
-        # Drop any query string before echoing in case Kick ever signs these URLs.
-        safe_source = urlsplit(source)._replace(query="", fragment="").geturl()
-        click.echo(f"  Video source: HLS playlist {safe_source}")
-    elif url_is_uuidv7:
-        video_url = url
-        click.echo("  Video source: kick.com page (yt-dlp kick:vod extractor)")
-    elif not chat_only:
+    if meta.get("is_live"):
         raise click.ClickException(
-            "Kick returned no HLS playlist for this VOD (it may be subscriber-only "
-            "or still processing), and yt-dlp can't fetch legacy-ID URLs. Open the "
-            "video in a browser and retry with the URL from the address bar, or "
-            "use --chat-only."
+            "This stream is still live, so there is no finished VOD yet. Wait until "
+            "it ends, or record it live with: python src/main.py \"https://kick.com/<username>\""
         )
 
-    # The /api/v1/video/{uuid} response nests stream data under "livestream".
-    livestream = meta.get("livestream") or {}
-    title = livestream.get("session_title") or meta.get("session_title") or meta.get("title") or uuid
-    channel = livestream.get("channel") or meta.get("channel") or {}
-    channel_username = channel.get("slug") or channel.get("username") or "unknown"
-    channel_id = livestream.get("channel_id") or meta.get("channel_id") or channel.get("id")
-    start_time_str = livestream.get("start_time") or meta.get("start_time", "")
-    duration_raw = livestream.get("duration") or meta.get("duration", 0) or 0
+    channel = meta.get("channel") or {}
+    channel_username = channel.get("slug") or channel.get("username") or slug
+    channel_id = channel.get("id") or channel_id
+    title = meta.get("title") or meta.get("id") or vod_id
+    start_time_str = meta.get("start_time", "")
+    duration_raw = meta.get("duration") or 0
+
+    # yt-dlp's kick:vod extractor reads new-style IDs only. Build the page URL from
+    # the list's ID, so an old-style URL is downloaded through its new ID.
+    video_url = KICK_VOD_PAGE.format(slug=channel_username, vod_id=meta.get("id") or vod_id)
+    click.echo(f"  Video source: {video_url} (yt-dlp kick:vod extractor)")
 
     click.echo(f"  Title:    {title}")
     click.echo(f"  Channel:  {channel_username}  (id={channel_id})")
     click.echo(f"  Start:    {start_time_str}")
     click.echo(f"  Duration: {duration_raw} (raw)")
 
-    if not channel_id and not video_only:
-        raise click.ClickException("Could not determine channel_id from VOD metadata.")
-
-    # Kick's duration field unit varies — if value looks like milliseconds (> 3 days
-    # worth of seconds), convert to seconds.
+    # The newer list gives seconds. Older Kick responses sometimes gave
+    # milliseconds, so a value over 3 days' worth of seconds is still converted.
     duration_secs = int(duration_raw)
     if duration_secs > 86400 * 3:
         duration_secs = duration_secs // 1000
@@ -324,8 +336,7 @@ def main(url, video_only, chat_only, chat_delay):
 
         if not chat_only:
             click.echo("\nDownloading video via yt-dlp...")
-            assert video_url is not None  # set above, or we raised unless --chat-only
-            result =subprocess.run(["yt-dlp", "-o", f"{safe_title}.%(ext)s", "--", video_url])
+            result = subprocess.run(["yt-dlp", "-o", f"{safe_title}.%(ext)s", "--", video_url])
             if result.returncode != 0:
                 raise click.ClickException("yt-dlp failed (see output above).")
 
@@ -337,7 +348,6 @@ def main(url, video_only, chat_only, chat_delay):
 
             start_dt = parse_kick_datetime(start_time_str)
             click.echo("")
-            assert channel_id is not None
             download_chat(
                 channel_id=int(channel_id),
                 start_dt=start_dt,
