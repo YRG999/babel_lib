@@ -1,6 +1,7 @@
 # livechat.py
 #   - See README_livechat.md for usage instructions and CHANGELOG_livechat.md for version history.
 #   - Usage: python livechat.py [--cookies] [--no-video] [URL or video ID]
+#            python livechat.py --check-quota
 #   - Sign in to 1Password with `eval $(op signin)` and password to use environment variable secrets.
 #   - On first run, this script will automatically prompt you to sign in to 1Password if needed.
 
@@ -13,9 +14,9 @@ import logging
 import json
 import re
 import subprocess
-from datetime import datetime
+from datetime import datetime, time as dtime, timedelta
 from pathlib import Path
-from typing import Dict, Any, Callable, Optional, Tuple
+from typing import Dict, Any, Callable, List, Optional, Tuple
 from contextlib import contextmanager
 from dotenv import load_dotenv
 from googleapiclient.discovery import build
@@ -111,6 +112,34 @@ def get_youtube_api_key():
     else:
         # If it's a plain API key, return it directly
         return api_key_ref
+
+DEFAULT_DAILY_QUOTA = 10000
+# Quota settings below are explained in README_livechat.md → "Quota Management".
+# Google resets the API quota at midnight Pacific, so the local quota counter
+# starts its new day on Pacific time. Output timestamps stay in Eastern Time.
+QUOTA_TIMEZONE = pytz.timezone('US/Pacific')
+# Google's own count, which includes every app using the same Cloud project
+GOOGLE_QUOTAS_PAGE = "https://console.cloud.google.com/iam-admin/quotas"
+
+def get_daily_quota_limit() -> int:
+    """Return the daily quota limit from YOUTUBE_DAILY_QUOTA, or the default of 10,000.
+
+    Set YOUTUBE_DAILY_QUOTA in .env only after Google has raised the project's quota;
+    a higher number here does not raise Google's limit.
+    """
+    raw = os.getenv("YOUTUBE_DAILY_QUOTA", "").strip()
+    if not raw:
+        return DEFAULT_DAILY_QUOTA
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value <= 0:
+        logging.warning(
+            f"YOUTUBE_DAILY_QUOTA must be a positive whole number; using {DEFAULT_DAILY_QUOTA}."
+        )
+        return DEFAULT_DAILY_QUOTA
+    return value
 
 class LiveChatEnded(Exception):
     """Custom exception to indicate that the live chat has ended."""
@@ -213,6 +242,30 @@ class QuotaManager:
                 self._write_state(file_handle, state)
             return remaining
 
+    def used_today(self) -> int:
+        return self.max_daily_quota - self.remaining_quota()
+
+    def todays_entries(self) -> List[Dict[str, Any]]:
+        """Return today's logged entries (the file keeps the last 100)."""
+        with self._locked_file() as file_handle:
+            state, dirty = self._read_state(file_handle)
+            if dirty:
+                self._write_state(file_handle, state)
+            return list(state['entries'])
+
+    def mark_exhausted(self, note: str = '') -> None:
+        """Record the whole quota as used, e.g. after Google answers quotaExceeded."""
+        with self._locked_file() as file_handle:
+            state, _ = self._read_state(file_handle)
+            state['used'] = self.max_daily_quota
+            state['entries'].append({
+                'timestamp': datetime.now(self.timezone).isoformat(),
+                'cost': 0,
+                'note': note,
+            })
+            state['entries'] = state['entries'][-100:]
+            self._write_state(file_handle, state)
+
     def log_consumption(self, cost: int, note: str = '') -> int:
         with self._locked_file() as file_handle:
             state, _ = self._read_state(file_handle)
@@ -235,24 +288,72 @@ class QuotaManager:
         note = f'Start session video={video_id} expected_hours={hours:.2f}'
         self.log_consumption(0, note)
 
+def next_quota_reset(now: Optional[datetime] = None) -> datetime:
+    """Return the next midnight Pacific, when Google resets the daily quota."""
+    now = (now or datetime.now(QUOTA_TIMEZONE)).astimezone(QUOTA_TIMEZONE)
+    next_day = now.date() + timedelta(days=1)
+    # pytz needs localize() to pick the right offset (PST or PDT) for that date
+    return QUOTA_TIMEZONE.localize(datetime.combine(next_day, dtime.min))
+
+def format_quota_summary(quota_manager: QuotaManager, session_used: Optional[int] = None) -> List[str]:
+    """Build the quota lines shown after a session and by --check-quota."""
+    limit = quota_manager.max_daily_quota
+    remaining = quota_manager.remaining_quota()
+    if session_used is None:
+        first = f"Quota: {limit - remaining:,} of {limit:,} units used today; {remaining:,} left."
+    else:
+        first = f"Quota: used {session_used:,} units this session; {remaining:,} of {limit:,} left today."
+
+    now = datetime.now(pytz.UTC)
+    minutes = int((next_quota_reset(now) - now).total_seconds() // 60)
+    hours, minutes = divmod(minutes, 60)
+    return [
+        first,
+        f"Resets at midnight Pacific (3 a.m. Eastern), in {hours} h {minutes:02d} min.",
+        f"This is this script's own count. Google's count for the whole project: {GOOGLE_QUOTAS_PAGE}",
+    ]
+
+def print_quota_status(quota_manager: Optional[QuotaManager] = None, max_sessions: int = 5) -> None:
+    """--check-quota: show today's quota from .youtube_quota.json. Uses no API units or API key."""
+    quota_manager = quota_manager or QuotaManager(
+        max_daily_quota=get_daily_quota_limit(),
+        timezone=QUOTA_TIMEZONE,
+    )
+    for line in format_quota_summary(quota_manager):
+        print(line)
+
+    sessions = [
+        entry for entry in quota_manager.todays_entries()
+        if entry.get('note', '').startswith('Start session')
+    ]
+    if not sessions:
+        print("\nNo livechat.py sessions recorded today.")
+        return
+    eastern = pytz.timezone('US/Eastern')
+    print(f"\nSessions started today ({len(sessions)}; last {min(len(sessions), max_sessions)} shown):")
+    for entry in sessions[-max_sessions:]:
+        started = parser.parse(entry['timestamp']).astimezone(eastern).strftime('%H:%M ET')
+        print(f"  {started}  {entry['note'][len('Start session '):]}")
+
 class YouTubeLiveChatFetcher:
     def __init__(self, expected_duration_hours: float = 4.0, quota_manager: Optional[QuotaManager] = None):
         self.api_key = get_youtube_api_key()
         self.youtube = build('youtube', 'v3', developerKey=self.api_key)
         self.utc = pytz.UTC
-        self.eastern = pytz.timezone('US/Eastern')
+        self.eastern = pytz.timezone('US/Eastern')  # Timestamps in the output
 
         # Configure logging for errors and info, excluding extraneous info in the console output
         logging.basicConfig(level=logging.INFO, format='%(message)s')
 
         # Quota management
-        self.MAX_DAILY_QUOTA = 10000
+        self.MAX_DAILY_QUOTA = get_daily_quota_limit()
         self.LIVE_CHAT_MESSAGES_COST = 5
         self.VIDEOS_LIST_COST = 1  # Cost for videos.list API call
         self.quota_manager = quota_manager or QuotaManager(
             max_daily_quota=self.MAX_DAILY_QUOTA,
-            timezone=self.eastern,
+            timezone=QUOTA_TIMEZONE,
         )
+        self.session_units = 0  # Units this run spent, for the end-of-session summary
 
         # Expected live stream duration in seconds
         self.expected_duration = expected_duration_hours * 3600  # Convert hours to seconds
@@ -413,6 +514,9 @@ class YouTubeLiveChatFetcher:
                     writer.writerow(['Termination Reason:', termination_reason])
                     f.flush()  # Ensure it's written to disk
                 logging.info(f"Chat log saved to {filename}")
+                logging.info("")
+                for line in format_quota_summary(self.quota_manager, self.session_units):
+                    logging.info(line)
 
     def _get_live_chat_id(self, video_id: str) -> str:
         request = self.youtube.videos().list(
@@ -444,7 +548,7 @@ class YouTubeLiveChatFetcher:
         request = self.youtube.liveChatMessages().list(
             liveChatId=live_chat_id,
             part="snippet,authorDetails",
-            maxResults=200  # Set maxResults to maximum
+            maxResults=2000  # API maximum (200-2000); each call costs 5 units regardless
         )
 
         return self._execute_quota_guarded_request(
@@ -461,7 +565,7 @@ class YouTubeLiveChatFetcher:
             liveChatId=live_chat_id,
             part="snippet,authorDetails",
             pageToken=chat_response['nextPageToken'],
-            maxResults=200  # Set maxResults to maximum
+            maxResults=2000  # API maximum (200-2000); each call costs 5 units regardless
         )
 
         return self._execute_quota_guarded_request(
@@ -484,6 +588,7 @@ class YouTubeLiveChatFetcher:
 
         response = request_callable()
         self.quota_manager.log_consumption(cost, note)
+        self.session_units += cost
         return response
 
     def _calculate_polling_interval(
@@ -547,6 +652,9 @@ class YouTubeLiveChatFetcher:
             raise LiveChatEnded("Live chat has ended.")
         elif reason == 'quotaExceeded':
             logging.error("API quota has been exceeded.")
+            # Google's count is the real one: record the quota as used up so the
+            # summary, --check-quota and other running sessions agree with it.
+            self.quota_manager.mark_exhausted("Google answered quotaExceeded")
             raise QuotaExceeded("API quota has been exceeded.")
         else:
             # For any other error, log the reason and message
@@ -714,10 +822,20 @@ def parse_args(argv=None) -> argparse.Namespace:
         "--no-video", action="store_true",
         help="Capture the chat only; don't open a terminal to download the video.",
     )
+    arg_parser.add_argument(
+        "--check-quota", action="store_true",
+        help="Show today's API quota use and the time to the next reset, then exit. "
+             "Reads the local count only: no API key, no units used.",
+    )
     return arg_parser.parse_args(argv)
 
 def main():
     args = parse_args()
+    logging.basicConfig(level=logging.INFO, format='%(message)s')
+
+    if args.check_quota:
+        print_quota_status()
+        return
 
     expected_duration_hours = float(input("Enter expected live stream duration in hours (e.g., 4): "))
     fetcher = YouTubeLiveChatFetcher(expected_duration_hours=expected_duration_hours)

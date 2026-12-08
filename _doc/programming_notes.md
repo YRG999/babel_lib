@@ -2,6 +2,7 @@
 
 *Troubleshooting log — add new entries here when you encounter and solve a specific problem. Include: date, problem, cause, fix, and references, plus an "In plain English" subsection explaining it without jargon. For reference tables, API links, and conceptual notes organized by topic, use [programming_reference.md](programming_reference.md).*
 
+- [livechat.py: quota day reset on Eastern time, not Pacific](#livechatpy-quota-day-reset-on-eastern-time-not-pacific)
 - [Kick VOD "405 Method Not Allowed": Kick retired the video details endpoint](#kick-vod-405-method-not-allowed-kick-retired-the-video-details-endpoint)
 - [Local Git folder was 749 MB: a staged video that was never committed](#local-git-folder-was-749-mb-a-staged-video-that-was-never-committed)
 - [rename_outputs.py: undo log crash and a stale log message, found in testing](#rename_outputspy-undo-log-crash-and-a-stale-log-message-found-in-testing)
@@ -25,6 +26,23 @@
 - [VS Code black screen UI](#vs-code-black-screen-ui)
 - [Update GitHub CLI passphrase & add once](#update-github-cli-passphrase--add-once)
 - [yt-dlp downloading audio-only webm](#yt-dlp-downloading-audio-only-webm)
+
+## livechat.py: quota day reset on Eastern time, not Pacific
+
+- *Mon, Dec 7, 2026*
+- **Session:** [chat-summary_2026-12-07.md](claude_summaries/chat-summary_2026-12-07.md)
+
+**Problem:** `livechat.py` ran out of YouTube Data API quota. Reviewing the quota code against Google's documentation turned up three issues: the script's local counter could disagree with Google about when the day starts, the 10,000-unit limit was hardcoded, and each chat request asked for the smallest batch allowed.
+
+**Cause:** `YouTubeLiveChatFetcher` passed `timezone=self.eastern` to `QuotaManager`. `QuotaManager` uses that time zone only to decide the date key in `.youtube_quota.json` (`_today_key()`), so its count reset at midnight Eastern, while Google resets at midnight Pacific. From midnight to 3 a.m. Eastern the script reported a full quota that Google had not yet restored. Google's `quotaExceeded` error was still caught, so a run ended cleanly, but earlier than the script predicted. Separately, `MAX_DAILY_QUOTA = 10000` was a literal, so a quota increase from Google would have gone unused. And `maxResults=200` (commented "maximum") was the API's minimum; the allowed range is 200–2,000.
+
+**Fix (v3.5.0):** the quota counter now uses `US/Pacific`; `self.eastern` still formats every output timestamp. `get_daily_quota_limit()` reads `YOUTUBE_DAILY_QUOTA` from `.env` (default 10,000, with a warning on an invalid value). Both `liveChatMessages.list` calls ask for 2,000 messages. Checked offline against a temporary quota file, without using API units. How to ask Google for more quota: [README_livechat.md → Requesting more quota](../ytdownload/README_livechat.md#requesting-more-quota).
+
+### In plain English
+
+The script keeps its own tally of how much of Google's daily allowance it has spent, so it can pace itself through a stream. Google refills the allowance at midnight in California, but the script's tally was reset at midnight in New York, three hours too soon. For those three hours the script believed it had a full tank when it was still running on yesterday's fuel.
+
+Now both clocks agree. The limit can also be raised in the settings file if Google grants more. And each time the script checks the chat, it now carries away up to 2,000 messages instead of 200. Each check costs the same, so on a very busy chat it needs fewer checks to keep up.
 
 ## Kick VOD "405 Method Not Allowed": Kick retired the video details endpoint
 

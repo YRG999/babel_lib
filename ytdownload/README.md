@@ -87,12 +87,13 @@ All main scripts have interactive `main()` functions that prompt for input. They
 
 ```bash
 python livechat.py [--cookies] [--no-video] ["URL or video ID"]
+python livechat.py --check-quota
 ```
 
 Captures live chat messages in real-time. Automatically:
 
 - Opens a new terminal window to download the video via yt-dlp. `--cookies` adds `--cookies-from-browser firefox` to that download, and `--no-video` skips it. See [README_livechat.md](README_livechat.md).
-- Tracks API quota usage
+- Tracks API quota usage and prints a quota summary when the session ends. `--check-quota` shows today's use without starting a session. See [Checking your quota](README_livechat.md#checking-your-quota).
 - Exports to CSV with Eastern Time timestamps
 
 **Output:** `{video_id}_livechat_{termination_reason}.csv`
@@ -187,14 +188,7 @@ CSV export with termination reason
 
 ## API Quota Management
 
-YouTube Data API v3 has a daily quota limit of **10,000 units**.
-
-### Quota Costs
-
-| API Call | Cost |
-| --- | --- |
-| `videos.list` | 1 unit |
-| `liveChatMessages.list` | 5 units |
+YouTube Data API v3 has a default daily quota of **10,000 units** per Google Cloud project, reset at midnight Pacific Time. Costs, the `YOUTUBE_DAILY_QUOTA` setting and how to ask Google for more: [README_livechat.md → Quota Management](README_livechat.md#quota-management).
 
 ### Features
 

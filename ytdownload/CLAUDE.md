@@ -44,8 +44,7 @@ This module provides tools for:
 
 - **API Key:** Stored in `.env` file as `YOUTUBE_API_KEY`
 - **Quota tracking:** `.youtube_quota.json` (auto-managed, file-locked for multi-process safety)
-- **Daily quota limit:** 10,000 units (YouTube API limit)
-- **Quota costs:** 1 unit per `videos.list`, 5 units per `liveChatMessages.list`
+- **Daily quota limit:** 10,000 units by default; `YOUTUBE_DAILY_QUOTA` in `.env` overrides it after Google raises the quota. The quota day runs on Pacific time; output stays Eastern. Details: `README_livechat.md` → "Quota Management"
 
 ## Code Conventions
 
@@ -81,5 +80,6 @@ All main scripts have interactive `main()` functions that prompt for input. `liv
 python livechat.py   # Prompts for duration and video URL/ID
 python livechat.py --cookies "URL"   # Video download uses Firefox cookies
 python livechat.py --no-video "URL"  # Chat only
+python livechat.py --check-quota     # Today's quota from .youtube_quota.json; no API key, no units
 python captions.py   # Prompts for video URL/ID (Apple Silicon only)
 ```

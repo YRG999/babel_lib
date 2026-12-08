@@ -54,6 +54,7 @@ Run the script:
 
 ```zsh
 python ytdownload/livechat.py [--cookies] [--no-video] ["URL or video ID"]
+python ytdownload/livechat.py --check-quota
 ```
 
 | Argument | Effect |
@@ -61,6 +62,7 @@ python ytdownload/livechat.py [--cookies] [--no-video] ["URL or video ID"]
 | `URL or video ID` | Optional. If you leave it out, the script prompts for it. Quote URLs, because zsh expands an unquoted `?`. |
 | `--cookies` | Download the video with your Firefox login cookies (`yt-dlp --cookies-from-browser firefox`). See [Downloading with cookies](#downloading-with-cookies---cookies). |
 | `--no-video` | Capture the chat only. No terminal is opened for yt-dlp. |
+| `--check-quota` | Show today's quota use and the time to the next reset, then exit. Uses no API key and no units. See [Checking your quota](#checking-your-quota). |
 
 The video is downloaded by default.
 
@@ -121,10 +123,66 @@ The script includes intelligent quota management:
 - Prevents quota exhaustion mid-stream
 - Stores quota data in `.youtube_quota.json`
 
-Daily quota limit: 10,000 units (configurable)
+Daily quota limit: 10,000 units, the default Google gives every Google Cloud project.
 
 - `videos.list` call: 1 unit
-- `liveChatMessages.list` call: 5 units
+- `liveChatMessages.list` call: 5 units, whatever the number of messages returned (the script asks for up to 2,000 per call, the API maximum)
+
+The quota belongs to the Google Cloud project your `YOUTUBE_API_KEY` was created in, and Google resets it at midnight Pacific Time. The script's counter starts its new day at the same moment. Timestamps in the output stay in Eastern Time.
+
+If Google raises your quota, set the new limit in `.env`:
+
+```zsh
+YOUTUBE_DAILY_QUOTA=50000
+```
+
+Leave it unset otherwise. A higher number here does not raise Google's limit: the script would keep polling and Google would answer `quotaExceeded`.
+
+### Checking your quota
+
+**After every session**, the script prints a summary below the "Chat log saved to" line, however the session ended (chat ended, quota used up, or Ctrl-C):
+
+```text
+Quota: used 1,245 units this session; 6,310 of 10,000 left today.
+Resets at midnight Pacific (3 a.m. Eastern), in 4 h 12 min.
+This is this script's own count. Google's count for the whole project: https://console.cloud.google.com/iam-admin/quotas
+```
+
+The summary goes to the terminal only, not into the CSV, so the CSV's last row is still the termination reason.
+
+**At any time**, without starting a session:
+
+```zsh
+python ytdownload/livechat.py --check-quota
+```
+
+This prints the same summary for the whole day, plus the last five sessions started today with their start time (Eastern) and video ID. It only reads `.youtube_quota.json`, so it needs no API key or 1Password sign-in and uses no units.
+
+**Google's own number** is on the [Quotas page](https://console.cloud.google.com/iam-admin/quotas) of the Google Cloud Console: pick the project your API key belongs to, then filter for "YouTube Data API v3". That number is the one that counts. The script's count can be lower, because it doesn't see:
+
+- other scripts or tools that use the same Google Cloud project
+- requests that failed: Google charges at least one unit for every request, even an invalid one, but the script only records a request that succeeded
+
+When Google answers `quotaExceeded`, the script sets its own count to used up, so `--check-quota` and any other running session agree with Google until the reset.
+
+#### In plain English
+
+Think of the script as keeping a notebook of what it has spent on Google's prepaid card. At the end of each session it reads you the notebook: what this session spent, what's left today, and how long until the card refills. `--check-quota` reads you the notebook without spending anything. The notebook can only list what the script itself bought, so Google's statement on the Quotas page is the real balance. When Google says "card empty", the script writes that in the notebook too.
+
+### Requesting more quota
+
+Google does not sell extra YouTube API quota. You ask for it, free of charge:
+
+1. Check your usage on the [Quotas page](https://console.cloud.google.com/iam-admin/quotas) of the Google Cloud Console: pick the project your key belongs to and filter for "YouTube Data API v3".
+2. Submit the [YouTube API Services – Audit and Quota Extension Form](https://support.google.com/youtube/contact/yt_api_form). Google first audits your project against the [YouTube API Services Developer Policies](https://developers.google.com/youtube/terms/developer-policies), then a member of the YouTube API team contacts you. No timeline is given.
+3. Describe your real use. Extra quota may only be used for the use case that was approved (policy III.D.3). Expect questions about stored data: the policies limit storing API data to 30 days unless it is refreshed (III.E.4). Google's [compliance guide](https://developers.google.com/youtube/terms/developer-policies-guide) explains what reviewers look for.
+4. If the request is refused, there is an [appeals form](https://support.google.com/youtube/contact/yt_api_appeals).
+
+Don't create a second Google Cloud project to get a second key: the policies require "exactly one (1) API Project" per app (III.D.1.c). Background: [Quota and compliance audits](https://developers.google.com/youtube/v3/guides/quota_and_compliance_audits).
+
+#### In plain English
+
+Google gives each project a daily allowance of 10,000 "units", like a prepaid card that refills at midnight in California. Reading the chat once costs 5 units, so a long stream can use up the card. You can't buy more, but you can ask Google for a bigger allowance. They first check that your project follows their rules, much like a landlord checking references before a bigger lease. Opening a second account to get a second card breaks those rules and can get both cancelled.
 
 ## Chat Message Types
 
@@ -174,7 +232,9 @@ All errors are logged, and the CSV file includes the termination reason.
 
 - Wait until the next day (resets at midnight Pacific Time)
 - Reduce polling frequency by increasing expected duration
-- Use multiple API keys if needed
+- Don't run several `livechat.py` sessions at once: they share one daily quota
+- Get the chat without the API: `youtube-downloader-app` saves live chat with yt-dlp, which needs no API key (see its [README](../youtube-downloader-app/README.md))
+- Ask Google for more quota: see [Requesting more quota](#requesting-more-quota). Don't use extra API keys from other projects; YouTube's policies allow one project per app
 
 ### Terminal doesn't open automatically
 

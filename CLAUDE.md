@@ -85,6 +85,7 @@ After any code change, update all related documentation as applicable: `README.m
 
 - **Shell:** macOS with bash 3.2. Avoid bash 4+ features — no associative arrays, no empty array expansion with `set -u`, etc.
 - **Interactive shell is zsh: quote URLs and glob patterns passed to commands** (`"https://…?v=…"`, `--include='*.md'`, `find -name '*.csv'`). zsh expands an unquoted `*`/`?` itself and aborts the whole command with `no matches found` if nothing matches, so the command never runs.
+- **zsh doesn't split a variable into words: pass a file list as `$(...)`** (`grep -n -E "<pattern>" $(git diff --name-only)`), never as `$F` or through `| xargs grep`, which on macOS hides a failed scan. Why: a private-details scan once searched no files this way (`_doc/programming_reference.md` → "A command stored in a variable: zsh doesn't split it into words").
 
 ## Session Summaries
 

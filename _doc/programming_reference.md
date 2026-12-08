@@ -523,6 +523,56 @@ zsh's behaviour is the safer design. It is the reason a path with a space in it 
 
 **In this repo:** commands typed in the terminal run in zsh, so use a function. Script files that start with `#!/bin/bash`, such as `dir_compare/dir_compare.sh`, run in bash and follow bash's rules.
 
+**The same trap with a list of files (2026-12-07).** A private-details scan saved the changed files in a variable and searched them:
+
+```zsh
+F="$(git diff --name-only) extra.md"
+grep -n -E "<pattern>" $F
+```
+
+grep got one argument, the whole list, and answered `No such file or directory` for a file whose name was all the names joined together. Its exit status was `2`. Nothing was searched. What works and what doesn't, tested in zsh on this Mac:
+
+| How the list is passed | No match | File not found |
+| --- | --- | --- |
+| `grep … $F` (variable) | `2`: nothing searched, the list is read as one name | `2` |
+| `grep … $(git diff --name-only)` | `1` | `2` |
+| `git diff --name-only \| xargs grep …` | `1` | `1` |
+
+- **Use `$(...)`.** zsh does split the output of a command substitution into words (at spaces and newlines), so grep receives one argument per file, and its exit status keeps its meaning: `0` found, `1` none, `2` error. File names in this repo have no spaces; a name with a space would be split in two.
+- **Don't use `| xargs grep` for a check.** It passes the files correctly, but macOS `xargs` returns `1` whenever the command it ran failed in any way, so "nothing found" and "a file was missing" look the same. A broken scan then reads as clean.
+
+#### Walkthrough: three ways to hand grep a list of files
+
+**What grep needs.** In `grep -n hello a.md b.md`, everything after the command name is an *argument*: `-n`, `hello`, `a.md`, `b.md`. grep treats each argument after the pattern as one file name. It never splits an argument itself, so the question is how many arguments the shell gives it. The shell decides that before grep starts.
+
+**Where the list comes from.** `git diff --name-only` prints the changed files, one per line. The three spellings below differ only in how that printed list becomes arguments.
+
+**1. A variable: `F="$(git diff --name-only)"`, then `grep … $F`.** The assignment stores the whole printout, newlines included, as one piece of text. Then, when you write `$F`, zsh pastes that text back as **one** argument (see the start of this entry: zsh doesn't split variables). grep looks for a single file whose name is the entire list, can't open it, and exits with `2`. No file is searched. The quotes in the assignment aren't the cause: the value would be stored as one piece without them too. The problem is at the point of use.
+
+**2. Command substitution: `grep … $(git diff --name-only)`.** `$(...)` means "run the command inside, and put whatever it prints right here, on this command line". When it is **not** in quotes, zsh splits that printout at spaces and newlines, so each file name becomes its own argument. Variables and command substitution follow different rules in zsh: a variable is never split, command output is. Only grep runs, so the exit status you read is grep's own: `0` found, `1` searched and found nothing, `2` couldn't read something. Two limits:
+
+- A file name containing a space is split in two. This repo's file names have none.
+- `"$(...)"` **in quotes** is kept as one piece, which brings back the problem from spelling 1.
+
+**3. A pipe to xargs: `git diff --name-only | xargs grep …`.** The pipe (`|`) sends the printout to `xargs` as input text. `xargs` reads that text, splits it into names, and runs grep with them as arguments. With a very long list, it can run grep several times. The files are passed correctly. The catch is the exit status: what you read afterwards is `xargs`'s, not grep's. `xargs` only reports that the command it ran failed, and on macOS it turns grep's `1` (found nothing) and grep's `2` (couldn't read a file) into the same `1`. Pipes in general have a related problem, described in [A pipeline's exit status is the last command's](#a-pipelines-exit-status-is-the-last-commands).
+
+**How to tell that a check ran.** Put `echo "exit=$?"` straight after the command, with no pipe after it, and read the number. Also read every error line: a `No such file or directory` means part of the check didn't run, whatever the exit status says.
+
+**Try it yourself.** Paste this into Terminal (zsh). It makes a temporary folder with two small files. The comment on each line gives the exit status it printed when tested on 2026-12-07:
+
+```zsh
+cd "$(mktemp -d)"
+printf 'hello\n' > a.md; printf 'world\n' > b.md
+F="a.md b.md"
+grep -n hello $F;                              echo "exit=$?"   # 2: no file named "a.md b.md"
+grep -n hello $(printf 'a.md\nb.md\n');        echo "exit=$?"   # 0: found in a.md
+grep -n zzz   $(printf 'a.md\nb.md\n');        echo "exit=$?"   # 1: searched both, found nothing
+grep -n zzz   $(printf 'a.md\nnope.md\n');     echo "exit=$?"   # 2: nope.md is missing
+printf 'a.md\nnope.md\n' | xargs grep -n zzz;  echo "exit=$?"   # 1: looks the same as "found nothing"
+```
+
+`printf 'a.md\nb.md\n'` prints the two names on separate lines, just as `git diff --name-only` would. The last two lines run the same broken search, but the error status (`2`) disappears when it goes through `xargs`.
+
 #### In plain English
 
 A shell variable is a nickname for some text. The question is what happens when the text has spaces in it and you use the nickname as a command.
@@ -532,6 +582,8 @@ bash, the older shell, cuts the text into separate words at each space. So a nic
 It is like an address-book entry that says "Anna and Ben". One phone reads it as two people and calls both. The other looks for one person named "Anna and Ben" and reports that there is no such contact.
 
 The fix is to save the command as a small named recipe (a function) instead of a nickname for text. A recipe keeps its steps separate, and both shells read it the same way.
+
+The same thing happens with a list of files. Asked to search "a.md b.md", zsh looks for one file with that whole name and finds nothing to search. Writing the list as `$(...)` makes zsh hand over each name separately. A third way, `xargs`, also hands them over separately, but on a Mac it gives the same "nothing found" answer whether the search found nothing or couldn't open a file. That's a smoke detector that stays quiet both when there's no fire and when its battery is dead.
 
 ### A pipeline's exit status is the last command's
 
@@ -663,9 +715,10 @@ The root `CLAUDE.md` is loaded into every Claude Code session, so it was shorten
 
 ### A check only counts if it ran
 
-An empty result from a check (grep, a linter, Pylance, a test) proves nothing unless the check covered the intended files. Four ways it has gone wrong in this repo:
+An empty result from a check (grep, a linter, Pylance, a test) proves nothing unless the check covered the intended files. Five ways it has gone wrong in this repo:
 
 - **The command never started.** zsh aborts a command when an unquoted glob matches nothing (`no matches found`), so a scan written as `grep … --include=*.md || echo "clean"` printed "clean" without searching. The full story is in [Chat usernames in tracked files, and a PII scan that silently didn't run](#chat-usernames-in-tracked-files-and-a-pii-scan-that-silently-didnt-run-2026-10-27). Check the exit status: for grep, `0` means found, `1` none, `2` error.
+- **The files were passed as one name.** A file list stored in a zsh variable reaches grep as a single file name that doesn't exist (exit `2`), and `| xargs grep` hides that kind of error on macOS. Pass the list as `$(...)`. See [A command stored in a variable: zsh doesn't split it into words](#a-command-stored-in-a-variable-zsh-doesnt-split-it-into-words).
 - **The file wasn't covered.** The markdownlint extension and Pylance only analyse files that are open in the editor. The VS Code diagnostics tool returns an empty list for an unopened file. A result for a file that was really checked includes `linesInFile`.
 - **The check ran too early.** Diagnostics read between two edits can show problems that are only temporary (a link to a heading that the next edit adds), and they can't see problems a later edit introduces. Only a run after the last edit counts.
 - **The status read belonged to a different command.** After `check | tail`, the exit status is `tail`'s, which is almost always success. See [A pipeline's exit status is the last command's](#a-pipelines-exit-status-is-the-last-commands).

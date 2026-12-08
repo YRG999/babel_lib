@@ -9,6 +9,28 @@ Versions 4, 6, 7, 10, and 14 were committed to this repository before `livechat.
 
 ---
 
+## [3.6.0] - 2026-12-07
+
+### Added
+
+- A quota summary at the end of every session, in the terminal only (not in the CSV): units used this session, units left today, the time until the reset at midnight Pacific, and a link to Google's Quotas page.
+- `--check-quota` prints the same summary for the whole day, plus the last five sessions started today, then exits. It reads `.youtube_quota.json` only: no API key, no 1Password sign-in, no units.
+
+### Changed
+
+- When Google answers `quotaExceeded`, the local quota counter is set to used up, so the summary, `--check-quota` and other running sessions agree with Google until the reset.
+
+## [3.5.0] - 2026-12-07
+
+### Added
+
+- `YOUTUBE_DAILY_QUOTA` in `.env` sets the daily quota limit (default 10,000), for use after Google raises the project's quota. An invalid value falls back to 10,000 with a warning.
+
+### Changed
+
+- The quota counter in `.youtube_quota.json` now starts a new day at midnight Pacific, when Google resets the quota. It used midnight Eastern, so from midnight to 3 a.m. Eastern it reported a full quota that Google had not yet restored. Output timestamps stay in Eastern Time.
+- `liveChatMessages.list` now asks for up to 2,000 messages per call instead of 200 (the API allows 200–2,000). A call costs 5 units however many messages it returns, so a busy chat catches up with fewer calls.
+
 ## [3.4.0] - 2026-12-01
 
 ### Added
