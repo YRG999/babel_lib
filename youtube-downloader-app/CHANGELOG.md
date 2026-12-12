@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.8.0] - 2026-12-12
+
+### Added
+
+- Six options to fetch only part of a video's comments, for use with `--comments` or `--comments-only`: `--max-comments`, `--max-comment-parents`, `--max-comment-replies`, `--max-replies-per-thread`, `--max-comment-depth` and `--comment-sort [top|new]`. The five limits are the fields of yt-dlp's `max_comments` YouTube extractor argument, in the same order, and a field left out is sent as `all`. A run that sets any of them prints the value it gives yt-dlp (`yt-dlp comment settings: …`). `main.py` builds the arguments once (new `_comment_extractor_args()`, `_format_extractor_args()`); `downloader.py` passes them as `extractor_args` wherever a pass fetches comments (new `YouTubeDownloader._comment_opts()`), and the `--sabr` command gets them in the same single `--extractor-args youtube:…` argument as `formats=duplicate`, because yt-dlp keeps only the last one given per extractor. The options are rejected without a comments mode and for Kick URLs. See README → "Limiting comments".
+
 ## [2.7.1] - 2026-12-05
 
 ### Fixed

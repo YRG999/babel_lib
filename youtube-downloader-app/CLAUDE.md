@@ -52,6 +52,7 @@ python src/main.py --metadata-only --comments "https://www.youtube.com/watch?v=V
 python src/main.py --transcript-only "https://www.youtube.com/watch?v=VIDEO_ID"
 python src/main.py --comments-only "https://www.youtube.com/watch?v=VIDEO_ID"
 python src/main.py --sabr-comments-only "https://www.youtube.com/watch?v=VIDEO_ID"  # = --sabr --comments-only
+python src/main.py --comments-only --max-comments 100 --max-comment-replies 0 --comment-sort top "https://www.youtube.com/watch?v=VIDEO_ID"  # top 100, no replies
 
 # YouTube channel: 10 newest videos, resumable (skips IDs already in the archive)
 python src/main.py --max-videos 10 --archive channel_archive.txt "https://www.youtube.com/@ChannelName/videos"
@@ -82,5 +83,6 @@ python src/kick_vod_downloader.py --chat-only "https://kick.com/username/videos/
 - **`vod_offset` column:** First column of `<title>_chat.csv`. Formatted `H:MM:SS`. Gives the playback position in the video for each chat message: `message_timestamp − vod_start_time`. Use it to seek directly in VLC/mpv/video editors.
 - **Comments and channels:** `--comments` only processes the most recently created `.info.json`. Do not use `--comments` when downloading a channel (multiple videos).
 - **`--max-videos` / `--archive` (v2.7.0):** `--max-videos` is yt-dlp `playlistend` (never `max_downloads` — its `MaxDownloadsReached` would abort before the metadata pass); it applies per nesting level, so a bare channel URL also limits tabs. `--archive` is `download_archive`, but in the two-pass full download only the video pass gets the file; the metadata pass gets a pre-run snapshot **set** (`_read_archive_ids()` — yt-dlp treats a non-path as a read-only archive), or it would skip what the video pass just recorded. `skip_download` passes don't write the archive unless `force_write_download_archive` is set, so the single-pass modes set it.
+- **Comment limit options (v2.8.0):** the five `--max-*` comment options map one-to-one to yt-dlp's `max_comments` fields (total, parents, replies, replies per thread, depth); keep the names, order and meanings in step with yt-dlp. In the `--sabr` command, all YouTube extractor arguments go in **one** `--extractor-args youtube:a=…;b=…` (a second one replaces the first, dropping `formats=duplicate`). User guide: README → "Limiting comments".
 - **Kick live stream fallback:** `main.py` detects `kick.com/<username>` URLs (not VOD/clip paths), tries yt-dlp, then calls `download_kick_live()` from `kick_live_downloader.py`. If both fail, run `kick_live_downloader.py --headful` directly to bypass Cloudflare.
 - **CSV safety:** chat messages/usernames are written to CSVs verbatim (no formula-prefix escaping, by design — data is used for analysis). Don't open chat CSVs directly in Excel; see the README "Opening chat CSVs safely" section.

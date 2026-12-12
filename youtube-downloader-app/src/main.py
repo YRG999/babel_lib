@@ -7,7 +7,7 @@ import os
 import re
 import signal
 import subprocess
-from typing import Optional
+from typing import Dict, List, Optional
 import click
 from downloader import YouTubeDownloader
 from extract_comments import extract_comments_to_csv
@@ -83,10 +83,36 @@ def _sabr_ytdlp_path() -> str:
     )
     return os.path.join(repo_root, "venv-sabr", "bin", "yt-dlp")
 
+def _comment_extractor_args(max_comments: Optional[int] = None,
+                            max_parents: Optional[int] = None,
+                            max_replies: Optional[int] = None,
+                            max_replies_per_thread: Optional[int] = None,
+                            max_depth: Optional[int] = None,
+                            comment_sort: Optional[str] = None) -> Dict[str, List[str]]:
+    """Build yt-dlp's YouTube extractor arguments for the comment options.
+
+    yt-dlp takes the five limits as one positional list, 'max_comments':
+    total, parents, replies, replies per thread, depth. A limit that wasn't
+    given is sent as 'all'. Only the keys that were set are returned, so an
+    empty dict means "yt-dlp's defaults".
+    """
+    args: Dict[str, List[str]] = {}
+    limits = [max_comments, max_parents, max_replies, max_replies_per_thread, max_depth]
+    if any(limit is not None for limit in limits):
+        args['max_comments'] = ['all' if limit is None else str(limit) for limit in limits]
+    if comment_sort:
+        args['comment_sort'] = [comment_sort]
+    return args
+
+def _format_extractor_args(args: Dict[str, List[str]]) -> str:
+    """Format extractor arguments as yt-dlp's command line writes them: 'a=1,2;b=3'."""
+    return ";".join(f"{key}={','.join(values)}" for key, values in args.items())
+
 def _download_youtube_sabr(url: str, cookies: bool, comments: bool,
                            comments_only: bool = False,
                            max_videos: Optional[int] = None,
-                           archive: Optional[str] = None) -> bool:
+                           archive: Optional[str] = None,
+                           comment_args: Optional[Dict[str, List[str]]] = None) -> bool:
     """Download a YouTube video via the SABR dev build of yt-dlp in venv-sabr.
 
     SABR is YouTube's own streaming protocol; it is not subject to the per-URL
@@ -109,6 +135,13 @@ def _download_youtube_sabr(url: str, cookies: bool, comments: bool,
             "Google Chrome must be installed (the wpc token provider drives a "
             "logged-out, throwaway Chrome instance)."
         )
+    # yt-dlp keeps only the last --extractor-args given for an extractor, so
+    # everything for YouTube goes into one argument.
+    youtube_args: Dict[str, List[str]] = {}
+    if not comments_only:
+        youtube_args['formats'] = ['duplicate']
+    if comment_args and (comments or comments_only):
+        youtube_args.update(comment_args)
     if comments_only:
         cmd = [
             ytdlp,
@@ -121,7 +154,6 @@ def _download_youtube_sabr(url: str, cookies: bool, comments: bool,
     else:
         cmd = [
             ytdlp,
-            "--extractor-args", "youtube:formats=duplicate",
             # Prefer SABR formats; fall back to the regular selectors if absent.
             "-f", "bv*[protocol=sabr]+ba[protocol=sabr]/b[protocol=sabr]/bv*+ba/best",
             "--merge-output-format", "mp4",
@@ -132,6 +164,8 @@ def _download_youtube_sabr(url: str, cookies: bool, comments: bool,
         ]
         if comments:
             cmd.append("--write-comments")
+    if youtube_args:
+        cmd += ["--extractor-args", "youtube:" + _format_extractor_args(youtube_args)]
     if cookies:
         cmd += ["--cookies-from-browser", "firefox"]
     if max_videos:
@@ -204,7 +238,25 @@ def _fallback_kick_live(url: str, out: str) -> bool:
                    'in it and record new ones, so a channel download can be resumed. '
                    'Use a separate file per mode (full / --metadata-only / '
                    '--transcript-only / --comments-only).')
-def main(url, cookies, comments, metadata_only, transcript_only, comments_only, video_only, chat_only, chat_delay, sabr, sabr_comments_only, max_videos, archive):
+@click.option('--max-comments', type=click.IntRange(min=0), default=None,
+              help='(With --comments / --comments-only) Fetch at most N comments in total, '
+                   'replies included. The five --max-* comment options are the fields of '
+                   "yt-dlp's max_comments, in the same order; one left out means no limit.")
+@click.option('--max-comment-parents', type=click.IntRange(min=0), default=None,
+              help='(With --comments / --comments-only) At most N top-level comments.')
+@click.option('--max-comment-replies', type=click.IntRange(min=0), default=None,
+              help='(With --comments / --comments-only) At most N replies in total; '
+                   '0 fetches no replies.')
+@click.option('--max-replies-per-thread', type=click.IntRange(min=0), default=None,
+              help='(With --comments / --comments-only) At most N replies under any one '
+                   'comment.')
+@click.option('--max-comment-depth', type=click.IntRange(min=1), default=None,
+              help='(With --comments / --comments-only) How many levels to fetch: '
+                   '1 = top-level comments only, 2 = also their replies.')
+@click.option('--comment-sort', type=click.Choice(['top', 'new']), default=None,
+              help='(With --comments / --comments-only) Order to fetch comments in: '
+                   "top comments first, or newest first (yt-dlp's default).")
+def main(url, cookies, comments, metadata_only, transcript_only, comments_only, video_only, chat_only, chat_delay, sabr, sabr_comments_only, max_videos, archive, max_comments, max_comment_parents, max_comment_replies, max_replies_per_thread, max_comment_depth, comment_sort):
     """Download a YouTube video (or just its metadata/transcript) and convert outputs.
 
     URL is the full video URL. Always quote it in zsh/bash to prevent
@@ -229,6 +281,13 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
     <title>_comments.csv. The .info.json is kept for debugging or
     re-extracting the CSV later. Combine it with --sabr (or use the
     --sabr-comments-only shorthand) to fetch comments via venv-sabr.
+
+    To fetch only some comments, e.g. the top 100 or the newest 100,
+    without replies:
+
+        python src/main.py --comments-only --max-comments 100 --max-comment-replies 0 --comment-sort top "URL"
+
+        python src/main.py --comments-only --max-comments 100 --max-comment-replies 0 --comment-sort new "URL"
     """
     # Expand the shorthand first so it goes through the same checks below.
     if sabr_comments_only:
@@ -247,6 +306,20 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
         raise click.UsageError("--sabr is YouTube-only.")
     if (max_videos or archive) and (_is_kick_vod_url(url) or _is_kick_live_url(url)):
         raise click.UsageError("--max-videos and --archive are YouTube-only.")
+    comment_args = _comment_extractor_args(
+        max_comments, max_comment_parents, max_comment_replies,
+        max_replies_per_thread, max_comment_depth, comment_sort,
+    )
+    if comment_args and (_is_kick_vod_url(url) or _is_kick_live_url(url)):
+        raise click.UsageError("The comment limit and sort options are YouTube-only.")
+    if comment_args and not (comments or comments_only):
+        raise click.UsageError(
+            "The comment limit and sort options need --comments or --comments-only."
+        )
+    if comment_args:
+        # The same text works in a plain yt-dlp command:
+        #   yt-dlp --extractor-args "youtube:<this>" ...
+        click.echo(f"yt-dlp comment settings: {_format_extractor_args(comment_args)}")
     if archive:
         # Resolve now: the download runs after chdir into a new outputN/
         # folder, where a relative path would start a fresh archive each run.
@@ -288,14 +361,16 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
         elif sabr and comments_only:
             click.echo("Downloading comments via SABR dev build (venv-sabr)...")
             if not _download_youtube_sabr(url, cookies, comments, comments_only=True,
-                                          max_videos=max_videos, archive=archive):
+                                          max_videos=max_videos, archive=archive,
+                                          comment_args=comment_args):
                 raise click.ClickException("SABR comments download failed.")
             # Keep the .info.json — useful for debugging and re-extracting the CSV.
             extract_comments()
         elif sabr:
             click.echo("Downloading via SABR dev build (venv-sabr)...")
             if not _download_youtube_sabr(url, cookies, comments,
-                                          max_videos=max_videos, archive=archive):
+                                          max_videos=max_videos, archive=archive,
+                                          comment_args=comment_args):
                 raise click.ClickException("SABR download failed.")
             convert_transcripts()
             convert_livechat()
@@ -310,6 +385,7 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
                 comments_only=comments_only,
                 max_videos=max_videos,
                 archive=archive,
+                comment_args=comment_args,
             )
             downloader.download_video_info_comments([url])
 

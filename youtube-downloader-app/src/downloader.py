@@ -1,5 +1,5 @@
 import shutil
-from typing import Any, List, Optional, Set, cast
+from typing import Any, Dict, List, Optional, Set, cast
 from yt_dlp import YoutubeDL
 
 
@@ -77,6 +77,7 @@ class YouTubeDownloader:
         comments_only: bool = False,
         max_videos: Optional[int] = None,
         archive: Optional[str] = None,
+        comment_args: Optional[Dict[str, List[str]]] = None,
     ):
         self.filenames = []
         self.use_cookies = use_cookies
@@ -86,6 +87,9 @@ class YouTubeDownloader:
         self.comments_only = comments_only
         self.max_videos = max_videos
         self.archive = archive
+        # yt-dlp YouTube extractor arguments for comments ('max_comments',
+        # 'comment_sort'), built by main.py. None or empty: yt-dlp's defaults.
+        self.comment_args = comment_args
 
     def _progress_hook(self, d):
         if d['status'] == 'finished':
@@ -101,6 +105,13 @@ class YouTubeDownloader:
                 "streams and fail to merge them. Install FFmpeg to get a single "
                 "audio+video file."
             )
+
+    def _comment_opts(self) -> dict:
+        """Options that make a pass fetch comments, with any limit or sort order."""
+        opts: dict = {'getcomments': True}
+        if self.comment_args:
+            opts['extractor_args'] = {'youtube': self.comment_args}
+        return opts
 
     def download_video_info_comments(self, urls: List[str]) -> List[str]:
         skip_video = self.metadata_only or self.transcript_only or self.comments_only
@@ -136,7 +147,7 @@ class YouTubeDownloader:
             passes = [{
                 **meta_base,
                 'writeinfojson': True,
-                'getcomments': True,
+                **self._comment_opts(),
             }]
         elif self.transcript_only:
             passes = [{
@@ -155,7 +166,7 @@ class YouTubeDownloader:
                 'writeinfojson': True,
             }
             if self.download_comments:
-                metadata_opts['getcomments'] = True
+                metadata_opts.update(self._comment_opts())
             passes = [metadata_opts]
         else:
             # Two passes: the video first, then metadata + live chat. Within a
@@ -173,7 +184,7 @@ class YouTubeDownloader:
                 'writeinfojson': True,
             }
             if self.download_comments:
-                metadata_opts['getcomments'] = True
+                metadata_opts.update(self._comment_opts())
             video_opts = {
                 **base_opts,
                 # Prefer separate best video + best audio, and fall back to

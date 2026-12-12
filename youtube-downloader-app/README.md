@@ -11,6 +11,7 @@ A CLI tool for downloading YouTube videos, metadata, and transcripts using yt-dl
 - `--metadata-only`: skip the video download and fetch subtitles, live chat, description, info JSON, and optionally comments.
 - `--transcript-only`: download and convert subtitles only.
 - `--comments-only`: download comments only, extracted straight to CSV.
+- Limit comments to a number, and fetch the top or the newest first (`--max-comments`, `--comment-sort`).
 - Optional Firefox cookie support for authenticated downloads.
 - FFmpeg availability warning when merging streams.
 - All output saved to a timestamped `outputN/` folder.
@@ -106,6 +107,12 @@ python src/main.py [OPTIONS] "URL"
 | `--sabr-comments-only` | Shorthand for `--sabr --comments-only`: fetch comments only via `venv-sabr` (same fallback status as `--sabr`) |
 | `--max-videos N` | (YouTube channel/playlist URLs) Only process the first N entries — for a channel tab, the N newest. See [Limiting and resuming a channel download](#limiting-and-resuming-a-channel-download) |
 | `--archive FILE` | (YouTube) yt-dlp download archive: skip videos already recorded in `FILE` and record new ones, so a channel download can be resumed. Use a separate file per mode. See [Limiting and resuming a channel download](#limiting-and-resuming-a-channel-download) |
+| `--max-comments N` | (With `--comments` / `--comments-only`) Fetch at most N comments in total, replies included. See [Limiting comments](#limiting-comments) |
+| `--max-comment-parents N` | (With `--comments` / `--comments-only`) At most N top-level comments |
+| `--max-comment-replies N` | (With `--comments` / `--comments-only`) At most N replies in total; `0` fetches no replies |
+| `--max-replies-per-thread N` | (With `--comments` / `--comments-only`) At most N replies under any one comment |
+| `--max-comment-depth N` | (With `--comments` / `--comments-only`) How many levels to fetch: `1` = top-level comments only, `2` = also their replies |
+| `--comment-sort [top\|new]` | (With `--comments` / `--comments-only`) Fetch top comments first, or newest first (the default) |
 | `--help` | Show help message and exit |
 
 ### Examples
@@ -140,6 +147,12 @@ Download comments only (output folder will contain `<title>_comments.csv` plus t
 python src/main.py --comments-only "https://www.youtube.com/watch?v=VIDEO_ID"
 ```
 
+Download only the top 100 comments, without replies (more recipes in [Limiting comments](#limiting-comments)):
+
+```zsh
+python src/main.py --comments-only --max-comments 100 --max-comment-replies 0 --comment-sort top "https://www.youtube.com/watch?v=VIDEO_ID"
+```
+
 `--metadata-only`, `--transcript-only`, and `--comments-only` are mutually exclusive. Of the three, only `--comments-only` can be combined with `--sabr` (see [SABR downloads](#sabr-downloads---sabr)).
 
 > **Live chat vs. comments:** there is no conflict between the two — live chat is saved to its own `.live_chat.json` file while comments live inside `.info.json`, so downloading a video with `--comments` fetches both (for videos that have both, e.g. finished live streams). In practice most videos only *have* one or the other: live chat exists only for live streams/premieres, and comments are unavailable while a stream is still live.
@@ -169,6 +182,37 @@ Download a Kick VOD video only (skip chat):
 ```zsh
 python src/main.py --video-only "https://kick.com/username/videos/UUID"
 ```
+
+## Limiting comments
+
+A video can have tens of thousands of comments, and yt-dlp fetches about 1,000 a minute. Six options fetch only part of them. They work with `--comments` and `--comments-only`, and with `--sabr`. They are YouTube-only.
+
+| You want | Options |
+| --- | --- |
+| Top 100 comments, no replies | `--max-comments 100 --max-comment-replies 0 --comment-sort top` |
+| Newest 100 comments, no replies | `--max-comments 100 --max-comment-replies 0 --comment-sort new` |
+| 100 comments, each with up to 5 replies | `--max-comment-parents 100 --max-replies-per-thread 5` |
+| 20 top comments, no replies (same result with depth) | `--max-comment-parents 20 --max-comment-depth 1 --comment-sort top` |
+| Any 100 rows, comments and replies mixed | `--max-comments 100` |
+
+How the options work:
+
+- **The five `--max-*` options are yt-dlp's own `max_comments` fields, in the same order:** total, top-level comments ("parents"), replies, replies per thread, depth. An option you leave out means "no limit" for that field.
+- **`--max-comments` counts replies too.** With `--comment-sort top` and nothing else, the replies to the first few popular comments can use up the whole number. Add `--max-comment-replies 0` for top-level comments only.
+- **Each run prints the settings it gives yt-dlp,** for example:
+
+  ```text
+  yt-dlp comment settings: max_comments=100,all,0,all,all;comment_sort=top
+  ```
+
+  The same text works in a plain yt-dlp command: `yt-dlp --extractor-args "youtube:max_comments=100,all,0,all,all;comment_sort=top" …`.
+- **"Top" is YouTube's own ranking,** the order of the "Top comments" view on the video page. It is not sorted strictly by likes.
+- **Comment times are estimates.** YouTube gives yt-dlp text such as "2 days ago", and yt-dlp works out a time from it. So the `timestamp` column of a newest-first download is close to newest-first, but not exactly in order.
+- **A limited download is a sample.** Counts and averages from it describe those comments, not the whole comment section.
+
+### In plain English (Limiting comments)
+
+Downloading every comment on a busy video is like photocopying a whole phone book to look up a few names. These options let you ask for just the first page, either the most popular entries or the most recent ones, and say whether you also want the replies written under each one.
 
 ## SABR downloads (`--sabr`)
 

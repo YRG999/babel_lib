@@ -195,6 +195,8 @@ Two things that did not help:
 
 **Next time:** for any yt-dlp failure that ends in `No video formats found` or `Requested format is not available`, run the command with `-v --simulate` and read the `WARNING` lines. Then check the version with `pip index versions yt-dlp` before looking at cookies or PO tokens.
 
+Before reproducing any failure, search `youtube-downloader-app/CHANGELOG.md` and this file for the exact error text: it may already be fixed. Added 2026-12-12, after an old `Requested format is not available` report on a comments-only download turned out to match the 2.6.3 CHANGELOG entry. Reproducing it would have taken about an hour, because the error came only after every comment had been fetched; the search took seconds. When a rerun is still needed to confirm a fix, make it a short one (for comments, see the app README → "Limiting comments").
+
 ### In plain English
 
 YouTube hands out video links with a small puzzle attached, and the downloader has to solve the puzzle before a link works. YouTube changes the puzzle every so often. The downloader installed here was a month old and could not solve the newest one, so it ended up with no usable links and reported that it found no video.
@@ -202,6 +204,8 @@ YouTube hands out video links with a small puzzle attached, and the downloader h
 It is like a locksmith whose key-cutting guide is one edition out of date. The customer is at the right door with the right ID (the login cookies were fine), but the guide has no entry for the new lock. Getting the current edition fixed it.
 
 The misleading part was the advice in the error message. It says to confirm the version with `yt-dlp -U`, but that command only updates copies installed a different way. For this project the update command is `pip install -U "yt-dlp[default,curl-cffi]"`.
+
+One more habit from a later case: when a machine breaks, read the repair log before taking it apart. The CHANGELOG and this file are that log. A search for the error's exact words can show in seconds that the fault was already fixed, where recreating it could take an hour.
 
 ## livechat.py: video ID could run shell commands in the new terminal
 
