@@ -101,3 +101,20 @@ Before, the downloader could fetch one Kick broadcast at a time, from its own li
 ### In plain English
 
 Each transcript was saved twice: once as cleaned-up text, then again as a "de-duplicated" version. The cleaning step already threw out repeated lines, so the second file was always an exact copy. The second step is gone, and each video now gets one transcript file. The spare copies already saved were then tidied with a careful routine (preview first, never overwrite, delete only proven duplicates), now written up in the reference for any similar job. Two old to-do notes moved from the public reference to the private to-do list, and the trick used to find when they were first written, searching the project's history for a phrase, is in the reference too.
+
+## Session 4
+
+### Splitting mixed changes into two commits (reference entry)
+
+- **Request:** after 2.9.0 and 2.10.0 were committed separately (`f5fa3fd`, `fc2ad8d`), write up how the split was done in the reference, because it's instructional.
+- **Added:** [Split mixed changes in one file into separate commits](../programming_reference.md#split-mixed-changes-in-one-file-into-separate-commits) in the "Git" section. It compares `git add -p`, VS Code's **Stage Selected Ranges** and staging a hand-built version of the file (`git hash-object -w` + `git update-index --cacheinfo`). It then gives the steps, the checks to run on the staged copy before committing, and an "In plain English" section.
+- **How it was checked:** the steps were run in a throwaway repo with one file holding changes for two jobs. The file showed `MM`, the staged copy held only the first job's change, `git diff` showed the second job's change left over, and two commits followed with the file on disk unchanged throughout.
+- **markdownlint:** no problems in the reference, this summary or `_doc/README.md`, each with a line count.
+
+### Files changed (Session 4)
+
+- `_doc/programming_reference.md`, `_doc/README.md`
+
+### In plain English (Session 4)
+
+Two jobs had been worked on in the same files, and each needed its own entry in the project's history. The reference now explains how that was done: line up a version of each file showing only the first job, save that as the first entry, then save the real files as the second. The files themselves are never touched, so nothing can go missing.

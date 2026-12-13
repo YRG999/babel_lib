@@ -400,6 +400,52 @@ Things worth knowing:
 
 Imagine every version of a document stacked up, oldest at the bottom. `git log -S` flips through the stack and stops only at the pages where a particular phrase appears or disappears, ignoring the rest. The first stop is when the phrase was written, and the last can be when it was taken out. It's like asking a librarian "when did this sentence first appear in the book?" instead of reading every edition.
 
+### Split mixed changes in one file into separate commits
+
+Sometimes two separate pieces of work end up uncommitted in the same files, and each should be its own commit (for example two release versions). `git add <file>` stages the whole file, so it can't separate them. Git has three ways to stage *part* of a file:
+
+| Way | When to use it |
+| --- | --- |
+| `git add -p <file>` | In your own terminal. Git shows each changed section (a *hunk*) and asks `y` (stage), `n` (skip) or `s` (split it smaller). Easiest for a person. It needs a keyboard, so a tool that can't answer prompts (such as Claude Code) can't use it |
+| VS Code's diff view | Select lines in the file's diff, right-click → **Stage Selected Ranges** |
+| Stage a hand-built version of the file | Works with no prompts. Also handy when one hunk holds lines for both pieces of work, which `-p` can only split through its `e` option (edit the hunk by hand in a text editor). Described in this entry |
+
+**Key idea: the staging area doesn't have to match the file on disk.** A commit is made from the staging area (the *index*), not from your files. Git can store any text as a file version and stage that version, leaving the file on disk alone. So for each mixed file you build "the file as it should be after commit 1", stage it, and commit. The full version stays on disk for commit 2.
+
+**Steps.** Run them from the repo root. `<path>` is the file, `/tmp/v1.txt` (any spare location) holds the version for commit 1:
+
+```zsh
+git restore --staged <other files>                 # 1. unstage anything that belongs to commit 2
+# 2. make /tmp/v1.txt: the last committed file plus only commit 1's changes
+git show HEAD:<path> > /tmp/v1.txt                 #    start from the last committed version, then add commit 1's edits
+h=$(git hash-object -w /tmp/v1.txt)                # 3. store it in git; prints its ID
+git ls-files -s <path>                             # 4. check the file's mode: 100644 (normal) or 100755 (executable)
+git update-index --cacheinfo "100644,$h,<path>"    # 5. stage that version (use the mode from step 4)
+git add <files that belong only to commit 1>       # 6. stage whole files that aren't mixed
+```
+
+Step 2 can be done by hand in an editor, or by a script. Starting from the current file and removing commit 2's parts is often quicker than starting from `HEAD` and adding commit 1's.
+
+**Check before committing.** The file on disk now differs from what's staged, so check the staged copy itself:
+
+| Command | What it shows |
+| --- | --- |
+| `git status --short` | `MM` next to a file: some of its changes are staged, the rest aren't. Expected for each mixed file |
+| `git diff --cached` | Exactly what commit 1 will contain |
+| `git diff` | What's left over for commit 2 |
+| `git show :<path>` | The whole staged file (`:` alone means "the staged version") |
+| `git diff --cached \| grep -i -E '<words only commit 2 uses>'` | No output (exit status `1`) means none of commit 2 leaked in |
+
+For code, also check that the staged version still runs on its own, for example `git show :<file>.py | python -c "import sys, ast; ast.parse(sys.stdin.read())"` to check the syntax. A hand-built file is also easy to end with one blank line too many or too few, which markdownlint flags (MD012, MD047).
+
+**Then:** `git commit` makes commit 1. `git add` the remaining files (the versions on disk, which hold both pieces of work) and commit again for commit 2. Your files on disk never changed, so nothing can be lost along the way.
+
+This was used to commit youtube-downloader-app 2.9.0 and 2.10.0 separately in December 2026. Six files held changes for both. Hunks were sorted with a word filter (2.10.0's changes all mentioned dedupe, "plain text" and similar), and three files where one hunk held both versions were built by hand.
+
+#### In plain English
+
+Think of a commit as a photo of the project, and the staging area as the set arranged in front of the camera. Normally you arrange the set to match your desk exactly. But you can also arrange a different set, "the desk as it looked before the second job was started", take the photo, then put the real desk in front of the camera and take a second photo. The desk itself is never touched, so nothing gets lost. The checks are you looking through the viewfinder before you press the button.
+
 ## Programming notes & links
 
 - I don't know why I get this error in the console when I run `dice_roles.py`, But I think it's something I can ignore. [1](https://stackoverflow.com/questions/7196197/catransaction-synchronize-called-within-transaction) [2](https://github.com/spyder-ide/spyder/issues/20444)
