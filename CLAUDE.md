@@ -6,7 +6,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 Each rule in this file has a short reason. Longer reasons and examples are in `_doc/programming_reference.md` → "CLAUDE.md rules: reasons and examples" and "Security concepts".
 
-- **Look in the repo first.** When asked to explore or fix something, check existing project code and files before suggesting external tools or new approaches. Also check `_notes/TODO/todo_*.md` (gitignored) for open items in that area, such as an upstream bug to watch or a deferred fix.
+- **Check the open TODOs for the area.** Before exploring or fixing something, look in `_notes/TODO/todo_*.md` (gitignored) for open items there, such as an upstream bug to watch or a deferred fix. Why: these notes are not in git, so a search of the tracked code misses them.
 - **A check only counts if it ran.** Before reporting "no problems", confirm the check (grep, linter, Pylance, a test) covered the intended files: a meaningful exit status (grep: `0` found, `1` none, `2` error), no shell error, and `linesInFile` in VS Code diagnostics. Report a check that didn't run as "not checked", never as clean. Re-run checks after the last edit, because only the final run counts. Why: a scan that never started once passed as an all-clear.
 - **Show file changes as diffs.** Use the Edit tool by default, because it shows the user a diff. Use a script (`sed -i`, a `python` one-off) when it is the safer tool, e.g. the same change across many lines or files. Then say so first and paste `git diff -- <path>` in the reply (for a gitignored file, copy it first and use `diff -u`). Why: the user reviews changes as diffs, and a description is not a substitute.
 
@@ -16,20 +16,18 @@ A collection of experimental Python scripts and utilities. The two most actively
 
 ## Setup
 
-Steps for the shared `venv/` are in the root `README.md`. External tools (`ffmpeg`, `playwright`, `bgutil-ytdlp-pot-provider`, the optional `venv-sabr/`) are set up in `youtube-downloader-app/README.md`. What to know when working here:
+Steps for the shared `venv/` are in the root `README.md`. External tools (`ffmpeg`, `playwright`, `bgutil-ytdlp-pot-provider`, the optional `venv-sabr/`) are set up in `youtube-downloader-app/README.md`; the rules for them are in `youtube-downloader-app/CLAUDE.md`.
 
 - **Pylance needs `./venv/bin/python` as the VS Code interpreter,** or it reports false errors (`_doc/programming_notes.md`).
-- **YouTube `HTTP Error 403: Forbidden` usually means the bgutil PO token script is missing or its version doesn't match the plugin** (app README, Installation step 4).
-- **Never install bgutil in `venv-sabr/`.** It is a separate, gitignored virtualenv used only by `main.py --sabr`, a fallback that is normally not needed.
 
 ## Key Submodules
 
 One line each. Scripts are run directly (`python youtube-downloader-app/src/main.py "URL"`); each README has the commands and the detail.
 
-- `youtube-downloader-app/` — primary downloader for YouTube (video, metadata, transcripts, live chat) and Kick (VODs, a channel's newest VODs, live streams). Entry point `src/main.py`; output in `outputN/` and `kick_outputN/`. Has its own `CLAUDE.md`.
-- `ytdownload/` — live-stream tools: `livechat.py` (live chat via the YouTube Data API; key in `.env`, 10,000 quota units/day) and `captions.py` (live transcription, Apple Silicon only). Has its own `CLAUDE.md`.
+- `youtube-downloader-app/` — primary downloader for YouTube and Kick. Entry point `src/main.py`. Has its own `CLAUDE.md`.
+- `ytdownload/` — live-stream tools: `livechat.py` (live chat via the YouTube Data API) and `captions.py` (live transcription). Has its own `CLAUDE.md`.
 - `youtube-study/` — stand-alone tools, run manually on the downloaders' output and never imported by them: `analysis/`, `convertcsv/`, `word_frequency/`, `organize/`.
-- `dir_compare/dir_compare.sh` — copies files missing in a destination; `--dry-run` previews, `--compare` reports both directions.
+- `dir_compare/dir_compare.sh` — copies files missing in a destination.
 - `browser_history/` — exports Chrome browsing history from its SQLite DB to CSV.
 - Small stand-alone scripts: `encodeDecodeImage/`, `games/`, `wordplay/`, `other/`, `radius/`.
 
@@ -86,6 +84,7 @@ After any code change, update all related documentation as applicable: `README.m
 - **Shell:** macOS with bash 3.2. Avoid bash 4+ features — no associative arrays, no empty array expansion with `set -u`, etc.
 - **Interactive shell is zsh: quote URLs and glob patterns passed to commands** (`"https://…?v=…"`, `--include='*.md'`, `find -name '*.csv'`). zsh expands an unquoted `*`/`?` itself and aborts the whole command with `no matches found` if nothing matches, so the command never runs.
 - **zsh doesn't split a variable into words: pass a file list as `$(...)`** (`grep -n -E "<pattern>" $(git diff --name-only)`), never as `$F` or through `| xargs grep`, which on macOS hides a failed scan. Why: a private-details scan once searched no files this way (`_doc/programming_reference.md` → "A command stored in a variable: zsh doesn't split it into words").
+- **A scan of changed files must include new files:** add `$(git ls-files --others --exclude-standard)` to the list, because `git diff --name-only` lists tracked files only. Don't change the Git index (`git add`, `git add -N`) to make a check work. Why: a new session summary was once left out of a scan, then added to the index unasked (`_doc/programming_notes.md` → "A scan of changed files skipped a new file").
 
 ## Session Summaries
 
@@ -95,7 +94,4 @@ When a session turns up private details that are worth keeping (see "No PII or p
 
 A numbered section covers the work in one commit. Until that commit, treat the section as a draft: fold follow-up work into it. After the commit it is frozen. Later work, including a correction, goes in a new section.
 
-A new summary file gets a one-line row in the `claude_summaries/` table in `_doc/README.md`. The table is a scan list, so the row doesn't repeat the summary:
-
-- One to three short topic phrases separated by semicolons, about 12 words in total, with an optional version tag (e.g. `Limit and resume channel downloads (2.7.0)`). Name the area worked on; leave out option names, function names, file paths and error text.
-- A later section on the same date adds one short phrase to the existing row, not a new row.
+A new summary file gets a one-line row in the `claude_summaries/` table in `_doc/README.md`; a later section on the same date adds a phrase to that row. How to write the row: `_doc/README.md` → "Writing a row".

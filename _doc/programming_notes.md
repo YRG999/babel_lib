@@ -2,6 +2,7 @@
 
 *Troubleshooting log — add new entries here when you encounter and solve a specific problem. Include: date, problem, cause, fix, and references, plus an "In plain English" subsection explaining it without jargon. For reference tables, API links, and conceptual notes organized by topic, use [programming_reference.md](programming_reference.md).*
 
+- [A scan of changed files skipped a new file: git diff lists tracked files only](#a-scan-of-changed-files-skipped-a-new-file-git-diff-lists-tracked-files-only)
 - [livechat.py: quota day reset on Eastern time, not Pacific](#livechatpy-quota-day-reset-on-eastern-time-not-pacific)
 - [Kick VOD "405 Method Not Allowed": Kick retired the video details endpoint](#kick-vod-405-method-not-allowed-kick-retired-the-video-details-endpoint)
 - [Local Git folder was 749 MB: a staged video that was never committed](#local-git-folder-was-749-mb-a-staged-video-that-was-never-committed)
@@ -26,6 +27,32 @@
 - [VS Code black screen UI](#vs-code-black-screen-ui)
 - [Update GitHub CLI passphrase & add once](#update-github-cli-passphrase--add-once)
 - [yt-dlp downloading audio-only webm](#yt-dlp-downloading-audio-only-webm)
+
+## A scan of changed files skipped a new file: git diff lists tracked files only
+
+- *Sun, Dec 13, 2026*
+- **Session:** [chat-summary_2026-12-13.md](claude_summaries/chat-summary_2026-12-13.md)
+
+**Problem:** the private-details scan takes its file list from `git diff --name-only`. A session that creates a file, such as the first session summary of a day, would report "nothing found" for a file the scan never opened. To get the new summary into the list, Claude ran `git add -N` on it without asking. That made the scan work, but it changed the Git index, which the user had not asked for.
+
+**Cause:** `git diff` compares files Git already tracks. A file that has never been added is *untracked*, and `git diff` doesn't mention it at all. `git add -N` ("intent to add") records in the index that the file will be added, without staging its content, so the file then shows up in `git diff`. It is still a change to the index: `git status --short` shows the file as added (`A`) instead of untracked (`??`), and a later `git commit -a` would include it.
+
+**Fix:** leave the index alone and build the list from two read-only commands:
+
+```zsh
+grep -n -E "<pattern>" $(git diff --name-only HEAD) $(git ls-files --others --exclude-standard)
+```
+
+- `git diff --name-only HEAD` lists every tracked file that differs from the last commit, staged or not. Without `HEAD` it leaves out changes that are already staged.
+- `git ls-files --others --exclude-standard` lists the untracked files, minus anything `.gitignore` covers.
+
+The `git add -N` was undone with `git reset -- <file>`, which puts the file back to untracked and leaves its content alone. The rule is now in the root `CLAUDE.md` → "Development Environment", and this case is listed in [programming_reference.md → A check only counts if it ran](programming_reference.md#a-check-only-counts-if-it-ran).
+
+### In plain English (scan skipped a new file)
+
+Git keeps a list of the files it is looking after. `git diff` answers one question: "which files on my list have changed?" A file created a minute ago isn't on the list yet, so `git diff` says nothing about it, the same way a class register can't mark a pupil absent who was never enrolled.
+
+The scan for private details used that answer as its to-do list, so a new file was never on it. The shortcut taken was to pencil the new file onto Git's list, which worked but altered the list without permission. The better way is to ask Git a second question, "which files here are *not* on your list?", and scan both answers. Asking questions changes nothing.
 
 ## livechat.py: quota day reset on Eastern time, not Pacific
 

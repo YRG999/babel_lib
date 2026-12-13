@@ -851,10 +851,11 @@ The root `CLAUDE.md` is loaded into every Claude Code session, so it was shorten
 
 ### A check only counts if it ran
 
-An empty result from a check (grep, a linter, Pylance, a test) proves nothing unless the check covered the intended files. Five ways it has gone wrong in this repo:
+An empty result from a check (grep, a linter, Pylance, a test) proves nothing unless the check covered the intended files. Six ways it has gone wrong in this repo:
 
 - **The command never started.** zsh aborts a command when an unquoted glob matches nothing (`no matches found`), so a scan written as `grep … --include=*.md || echo "clean"` printed "clean" without searching. The full story is in [Chat usernames in tracked files, and a PII scan that silently didn't run](#chat-usernames-in-tracked-files-and-a-pii-scan-that-silently-didnt-run-2026-10-27). Check the exit status: for grep, `0` means found, `1` none, `2` error.
 - **The files were passed as one name.** A file list stored in a zsh variable reaches grep as a single file name that doesn't exist (exit `2`), and `| xargs grep` hides that kind of error on macOS. Pass the list as `$(...)`. See [A command stored in a variable: zsh doesn't split it into words](#a-command-stored-in-a-variable-zsh-doesnt-split-it-into-words).
+- **A new file wasn't in the list.** `git diff --name-only` lists tracked files only, so a file created in the session is left out of a scan built on it. Add the untracked files with `git ls-files --others --exclude-standard`. See [programming_notes.md → A scan of changed files skipped a new file](programming_notes.md#a-scan-of-changed-files-skipped-a-new-file-git-diff-lists-tracked-files-only).
 - **The file wasn't covered.** The markdownlint extension and Pylance only analyse files that are open in the editor. The VS Code diagnostics tool returns an empty list for an unopened file. A result for a file that was really checked includes `linesInFile`.
 - **The check ran too early.** Diagnostics read between two edits can show problems that are only temporary (a link to a heading that the next edit adds), and they can't see problems a later edit introduces. Only a run after the last edit counts.
 - **The status read belonged to a different command.** After `check | tail`, the exit status is `tail`'s, which is almost always success. See [A pipeline's exit status is the last command's](#a-pipelines-exit-status-is-the-last-commands).
