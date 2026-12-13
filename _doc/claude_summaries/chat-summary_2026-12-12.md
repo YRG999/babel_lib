@@ -72,3 +72,32 @@ The downloader could only fetch every comment on a video, which takes close to a
 ### In plain English
 
 Before, the downloader could fetch one Kick broadcast at a time, from its own link. Now it can be given a channel's page of past broadcasts and a number, and it fetches that many of the most recent ones, each into its own folder, leaving out a broadcast that is still going on. An optional checklist file remembers what has been done, so running the same command later only fetches broadcasts that are new since then.
+
+## Session 3
+
+### Remove the duplicate transcript copy (youtube-downloader-app 2.10.0)
+
+- **Request:** is the `_deduped.txt` transcript still needed? Transcripts no longer seem to contain duplicate lines. Compare recent downloads and recommend how to simplify the code.
+- **Finding:** the second pass could never remove anything. `vtt_to_text()` already skips a line equal to the one before it, and it compares after removing tags and spaces, so the stricter check runs first. `remove_duplicate_lines()` then ran the same check again on text that had no back-to-back repeats left. This has been true since the downloader's first version, so every transcript run wrote two copies of the same file.
+- **Checked against saved downloads (read-only):**
+  - 83 `_deduped.txt` files in total. All 64 that still have a `.txt` beside them are byte-for-byte identical to it (`cmp`).
+  - The other 19 are in one folder where the plain `.txt` files had been deleted. None of them has a repeated line next to another.
+  - No transcript has a line repeated back to back. The only repeats are "A, B, A" patterns (about 3 per file, everyday speech), which neither pass removes.
+  - No other tool reads `_deduped.txt` (grep over `youtube-study/` and `ytdownload/`: no matches).
+- **Decision:** remove the second pass and `remove_dupe_lines.py` rather than keep the script as a stand-alone tool, because it only repeats what `vtt_to_text.py` does. The user's existing `_deduped.txt` files weren't touched. A cleanup guide for renaming or deleting them is kept with the downloads, outside the repo.
+- **How it was checked:** `main.py` and `vtt_to_text.py` import cleanly. Five saved `.vtt` files, copied to a temporary folder and converted again, gave a `.txt` identical to the one saved before. A grep of `youtube-downloader-app/src` for the removed names finds nothing (exit 1).
+- **Version:** kept as its own release, 2.10.0, separate from 2.9.0, at the user's request.
+- **To-do items moved out of the reference:** the "TODO" section of `programming_reference.md` held two plans: a shared package for the downloader's post-processing scripts (which listed `remove_dupe_lines.py`) and an end-to-end test of the `youtube-study/` scripts. At the user's request both moved to the untracked to-do list (see the root `CLAUDE.md` → "Look in the repo first"), and the section now says where they went. The "Additional resources" link to a `TODO.md` that doesn't exist now points to that section. Both entries were dated from git history with `git log -S` (they were added on 2026-06-30). At the user's request the method became a new reference entry: [Find when a piece of text was added or removed](../programming_reference.md#find-when-a-piece-of-text-was-added-or-removed-git-log--s).
+- **Cleanup of the old copies:** the steps used to tidy the saved `_deduped.txt` files (rename by pattern with a dry run first, never overwrite, delete a copy only when `cmp` proves it identical) became a general reference entry: [Rename or delete many files safely in zsh](../programming_reference.md#rename-or-delete-many-files-safely-in-zsh). Each claim in it was tested on throwaway files: `zmv` renamed nothing when one target existed, `mv -n` skipped only that file, and the `cmp` guard deleted only the identical copy. The user then ran both steps: the 64 identical copies were deleted and the 19 unpaired ones renamed. At the user's request each step in the entry is one block to copy (`cd` into the folder, the dry run and the real line one after the other, then `cd -`), and `cd -` is explained. The one-line delete and leftovers commands were tested as printed.
+- **markdownlint:** every changed `.md` file was opened and checked; no problems, each with a line count.
+- **Left open:** no live `--transcript-only` download was run after the change.
+
+### Files changed
+
+- `youtube-downloader-app/src/main.py`, `youtube-downloader-app/src/vtt_to_text.py`; `youtube-downloader-app/src/remove_dupe_lines.py` deleted
+- `youtube-downloader-app/README.md`, `youtube-downloader-app/CHANGELOG.md`, `youtube-downloader-app/CLAUDE.md`
+- `_doc/programming_reference.md`, `_doc/README.md`
+
+### In plain English
+
+Each transcript was saved twice: once as cleaned-up text, then again as a "de-duplicated" version. The cleaning step already threw out repeated lines, so the second file was always an exact copy. The second step is gone, and each video now gets one transcript file. The spare copies already saved were then tidied with a careful routine (preview first, never overwrite, delete only proven duplicates), now written up in the reference for any similar job. Two old to-do notes moved from the public reference to the private to-do list, and the trick used to find when they were first written, searching the project's history for a phrase, is in the reference too.

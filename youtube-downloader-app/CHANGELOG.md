@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.10.0] - 2026-12-12
+
+### Removed
+
+- The `<title>_deduped.txt` transcript copy and `remove_dupe_lines.py`. `vtt_to_text.py` already skips a line equal to the one before it, so the second pass never removed anything: in a check of 64 saved transcripts, every `_deduped.txt` was byte-for-byte identical to its `.txt`. Transcript runs now write only the `.txt`.
+
 ## [2.9.0] - 2026-12-12
 
 ### Added

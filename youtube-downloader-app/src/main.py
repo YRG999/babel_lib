@@ -1,5 +1,5 @@
 # CLI for downloading YouTube videos, metadata, and transcripts using yt-dlp.
-# Converts live chat to CSV and deduplicates transcripts automatically.
+# Converts subtitles to plain text and live chat to CSV automatically.
 # For Kick live streams, tries yt-dlp first and falls back to kick_live_downloader.
 
 import glob
@@ -13,7 +13,6 @@ from downloader import YouTubeDownloader
 from extract_comments import extract_comments_to_csv
 from vtt_to_text import vtt_to_text
 from livechat_to_csv import livechat_json_to_csv
-from remove_dupe_lines import remove_duplicate_lines
 
 def get_new_output_folder(base_name="output"):
     """Find a new output folder name like output1, output2, ..."""
@@ -26,16 +25,12 @@ def get_new_output_folder(base_name="output"):
         i += 1
 
 def convert_transcripts():
-    """Convert all VTT files to text and deduplicate."""
+    """Convert all VTT files to plain text (vtt_to_text drops repeated caption lines)."""
     vtt_files = glob.glob("*.vtt")
     if not vtt_files:
         click.echo("No .vtt subtitle files found to convert.", err=True)
     for vtt_file in vtt_files:
-        txt_file = vtt_to_text(vtt_file)
-        if not txt_file:
-            txt_file = os.path.splitext(vtt_file)[0] + ".txt"
-        deduped_file = os.path.splitext(txt_file)[0] + "_deduped.txt"
-        remove_duplicate_lines(txt_file, deduped_file)
+        vtt_to_text(vtt_file)
 
 
 def convert_livechat():
@@ -216,7 +211,7 @@ def _fallback_kick_live(url: str, out: str) -> bool:
               help='Skip video download; fetch metadata, subtitles, and live chat, '
                    'then convert transcripts and live chat.')
 @click.option('--transcript-only', is_flag=True, default=False,
-              help='Download subtitles only and convert to deduplicated text.')
+              help='Download subtitles only and convert to plain text.')
 @click.option('--comments-only', is_flag=True, default=False,
               help='Download comments only (no video, subtitles, or live chat) '
                    'and extract to CSV. The info JSON is kept.')
@@ -285,7 +280,8 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
         python src/main.py "https://kick.com/username"
 
     By default, downloads the video, subtitles, description, and info JSON,
-    then converts subtitles to text (deduped) and live chat to CSV.
+    then converts subtitles to plain text (repeated caption lines removed)
+    and live chat to CSV.
     Comments are not downloaded unless --comments is specified.
 
     --comments-only skips everything except comments: they are extracted to

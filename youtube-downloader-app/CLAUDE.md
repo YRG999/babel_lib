@@ -18,8 +18,7 @@ CLI tools for downloading YouTube and Kick.com videos, metadata, transcripts, an
 | `src/kick_vod_downloader.py` | Kick VOD + full chat history downloader (standalone CLI) |
 | `src/kick_live_downloader.py` | Kick live stream downloader — Playwright + ffmpeg, m3u8 auto-detection |
 | `src/livechat_to_csv.py` | Convert yt-dlp live chat NDJSON to CSV |
-| `src/vtt_to_text.py` | Convert VTT subtitle files to plain text |
-| `src/remove_dupe_lines.py` | Deduplicate converted transcript lines |
+| `src/vtt_to_text.py` | Convert VTT subtitle files to plain text; drops a line equal to the one before it (rolling auto-captions) |
 | `src/extract_comments.py` | Extract comments from yt-dlp `.info.json` to CSV |
 | `src/firefox_cookie_export.py` | Export Firefox cookies for yt-dlp authenticated downloads |
 

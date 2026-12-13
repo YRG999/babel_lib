@@ -372,6 +372,34 @@ For a small repo, partial clone saves little. Its value grows with the size of t
 
 Think of the repo as a filing cabinet. Sparse checkout decides which drawers are put on your desk. Partial clone decides how much of the cabinet is shipped to you in the first place: you get the index cards for everything, and the actual papers only for the drawers you open.
 
+### Find when a piece of text was added or removed: `git log -S`
+
+`git log -S '<text>'` lists only the commits that changed how many times `<text>` appears in a file. Git calls this the *pickaxe*. A commit that adds the text (count goes up) or removes it (count goes down) is listed. A commit that only edits other lines around it is not. So the oldest commit in the list is when the text first appeared, and the newest is often when it was deleted.
+
+```zsh
+git log --format='%h %ad %s' --date=short -S 'test all scripts end-to-end' -- _doc/programming_reference.md
+```
+
+| Part | What it does |
+| --- | --- |
+| `-S '<text>'` | Keep only commits that changed the number of times this exact text appears. Quote it, since zsh would otherwise split it at spaces and treat `*` or `?` as wildcards |
+| `-- <path>` | Look only at this file or folder. Leave it out to search the whole repo, which also finds the text after it moved to another file |
+| `--format='%h %ad %s' --date=short` | One line per commit: short ID, date (`YYYY-MM-DD`), subject |
+| `--all` | Search every branch, not just the current one |
+| `-G '<regex>'` | A wider relative: any commit whose added or removed lines match the regular expression, even if the count didn't change |
+| `git show <id>` | Then look at the commit itself, to see the text in context |
+
+Things worth knowing:
+
+- **Only commits count.** Text that exists only in uncommitted changes isn't found until it is committed. That includes the deletion that moved it somewhere else.
+- **Moving text inside a file is invisible to `-S`,** because the count stays the same. Use `-G` for that, or `git log -L '/<start text>/,+5:<file>'`, which follows a range of lines through every commit that touched it.
+- **Pick text that occurs once,** such as a heading. A common word matches too many commits to be useful.
+- It's a good way to date an undated note or to-do, as was done when two to-do entries were moved out of this file in December 2026.
+
+#### In plain English
+
+Imagine every version of a document stacked up, oldest at the bottom. `git log -S` flips through the stack and stops only at the pages where a particular phrase appears or disappears, ignoring the rest. The first stop is when the phrase was written, and the last can be when it was taken out. It's like asking a librarian "when did this sentence first appear in the book?" instead of reading every edition.
+
 ## Programming notes & links
 
 - I don't know why I get this error in the console when I run `dice_roles.py`, But I think it's something I can ignore. [1](https://stackoverflow.com/questions/7196197/catransaction-synchronize-called-within-transaction) [2](https://github.com/spyder-ide/spyder/issues/20444)
@@ -610,6 +638,68 @@ This is how a `git fsck` that exited with an error was first read as clean on 20
 #### In plain English
 
 Picture a relay race where only the last runner reports at the finish line. If the first runner fell over but the last one jogged in fine, the report says "all good". A pipe works the same way: the shell asks only the last command how things went. To know about the earlier ones, ask each runner separately.
+
+### Rename or delete many files safely in zsh
+
+Renaming or deleting dozens of files is quick to do and tedious to undo, because the shell has no undo and `rm` skips the Trash. The safe pattern is the same each time: **dry run first, never overwrite, and delete a copy only once it is proven identical.** It was used to tidy the leftover `<title>_deduped.txt` transcripts after youtube-downloader-app 2.10.0 stopped writing them: copies whose original had been deleted were renamed to `<title>.txt`, and copies identical to their `.txt` were deleted.
+
+Each block has the same shape: go into the folder, run the dry run and read what it prints, run the real line only if the list looks right, then go back. Copy the block, change `<folder>` and the `_old.txt` pattern, and run it one line at a time.
+
+**Rename by pattern with `zmv`,** a renaming tool that ships with zsh but is off until loaded:
+
+```zsh
+cd <folder>
+autoload -U zmv
+zmv -n '(*)_old.txt' '$1.txt'   # dry run: prints each "mv old new", changes nothing
+zmv    '(*)_old.txt' '$1.txt'   # real
+cd -
+```
+
+`(*)` captures the part of the name the pattern doesn't spell out, and `$1` puts it back. Keep both patterns in single quotes so zsh hands them to `zmv` instead of expanding them itself. `zmv` checks every target first and renames nothing if any target already exists or two files would get the same name.
+
+**The same with a plain loop,** where `zmv` isn't available or the rule is easier to write by hand:
+
+```zsh
+cd <folder>
+for f in *_old.txt; do echo mv -n -- "$f" "${f%_old.txt}.txt"; done   # dry run: echo prints the commands
+for f in *_old.txt; do mv -n -- "$f" "${f%_old.txt}.txt"; done        # real
+cd -
+```
+
+**Delete a copy only if it's identical.** `cmp -s a b` compares two files byte by byte and prints nothing. Its exit status is `0` only when they are identical, so it can guard an `rm`. `find .` also looks in every folder below this one:
+
+```zsh
+cd <folder>
+find . -name '*_old.txt' | while IFS= read -r d; do t="${d%_old.txt}.txt"; if [[ -f "$t" ]] && cmp -s -- "$d" "$t"; then echo "would delete: $d"; fi; done   # dry run
+find . -name '*_old.txt' | while IFS= read -r d; do t="${d%_old.txt}.txt"; if [[ -f "$t" ]] && cmp -s -- "$d" "$t"; then rm -- "$d"; fi; done                 # real
+cd -
+```
+
+A copy with no partner, or one that differs, is skipped and stays on disk.
+
+**Order matters.** When some copies need renaming and others need deleting, rename first. A renamed file no longer matches `*_old.txt`, so the delete step can't touch it. Finish with a leftovers check, so the job is confirmed done rather than assumed done (see [A check only counts if it ran](#a-check-only-counts-if-it-ran)). No output means nothing is left:
+
+```zsh
+cd <folder>
+find . -name '*_old.txt' | while IFS= read -r d; do if [[ -f "${d%_old.txt}.txt" ]]; then echo "has partner: $d"; else echo "no partner:  $d"; fi; done
+cd -
+```
+
+| Part | What it does |
+| --- | --- |
+| `cd -` | Go back to the folder you were in before the last `cd`. The shell remembers it in `$OLDPWD`, so a long path never has to be typed twice. Running `cd -` again switches back, so it toggles between two folders |
+| `${f%_old.txt}` | The value of `f` with `_old.txt` cut off the end (`%` trims a suffix, `#` trims a prefix) |
+| `mv -n` | Never overwrite: if the target exists, skip this file. On `zmv`, `-n` means "dry run" instead |
+| `--` | Everything after this is a file name, even one starting with `-` (the same rule as for subprocess calls in the root `CLAUDE.md`) |
+| `"$f"`, `"$d"` | Quoted, so a name with spaces stays one argument |
+| `echo` in front | Turns a line into a dry run: it prints the command instead of running it |
+| `while IFS= read -r d` | Reads one whole path per line from `find`, keeping spaces and backslashes. It would only break on a file name that contains a line break |
+
+#### In plain English
+
+Renaming a pile of files by command is like relabelling boxes in a warehouse with a machine: fast, but one wrong setting relabels everything wrongly. So you first ask the machine to print the labels it *would* use and read the list (the dry run). It's set never to put a label on a box that already has that name (no overwriting). And a box is only thrown away after being compared item by item with its twin and found identical (`cmp`). Rename before you throw things away, so a box you meant to keep can't end up in the bin, and walk the aisles once more at the end to make sure nothing was missed.
+
+`cd -` is the "back" button for the terminal. `cd <folder>` walks you into one aisle of the warehouse; `cd -` walks you straight back to where you were standing, without having to remember the way.
 
 ## Security concepts (from the 2026-06-10 youtube-downloader-app fixes)
 
@@ -1129,7 +1219,7 @@ That is fine for the key to the noticeboard, which only lets the assistant read 
 
 - [chatGPT documentation](chatGPT%20documentation.md)
 - [Claude debugging](Claude%20debugging.md)
-- [TODO](TODO.md)
+- [TODO](#todo)
 - [packages](packages.txt)
 
 ### Markdown lint rules (markdownlint)
@@ -1153,45 +1243,4 @@ Common rules and fixes when using `markdownlint` / `markdownlint-cli2`:
 
 ## TODO
 
-### youtube-study: Option 3 — shared library refactor
-
-**Background:** `youtube-study/` was created to hold stand-alone analysis tools for files produced by `youtube-downloader-app` and `ytdownload`. Option 2 (moving only provably standalone scripts) was applied first. Four post-processing scripts could not be moved because `youtube-downloader-app/src/main.py` imports them directly at runtime:
-
-- `livechat_to_csv.py` — converts NDJSON live chat to CSV
-- `vtt_to_text.py` — converts VTT subtitles to plain text
-- `remove_dupe_lines.py` — deduplicates transcript lines
-- `extract_comments.py` — extracts comments from `.info.json` to CSV
-
-These are both pipeline tools (called automatically during a download) and useful standalone analysis tools. The duplication problem: they live in `youtube-downloader-app/src/` and can't also live in `youtube-study/` without maintaining two copies.
-
-**Option 3 goal:** Create a `shared/` package at the repo root. Both `youtube-downloader-app` and `youtube-study` import from it. No script lives in two places.
-
-**Steps:**
-
-1. Create `shared/__init__.py` at the repo root.
-2. Move the four pipeline/analysis scripts into `shared/`:
-   - `shared/livechat_to_csv.py`
-   - `shared/vtt_to_text.py`
-   - `shared/remove_dupe_lines.py`
-   - `shared/extract_comments.py`
-3. Add a `pyproject.toml` at the repo root declaring `shared` as an installable package, then run `pip install -e .` once to register it in the virtualenv. After that, any script anywhere in the repo can do `from shared.livechat_to_csv import ...` without touching `sys.path`.
-4. Update `youtube-downloader-app/src/main.py` imports from `from livechat_to_csv import ...` to `from shared.livechat_to_csv import ...`.
-5. Update both CLAUDE.md files and `youtube-study/analysis/README.md` to reflect the new locations.
-
-**Why `pyproject.toml` over `sys.path`:** A `sys.path.insert()` workaround would also work, but it is path-sensitive — it assumes scripts are always called from a fixed relative location, and breaks silently if the working directory changes. The `pyproject.toml` + `pip install -e .` approach installs `shared` into the virtualenv as a proper package, so imports resolve the same way regardless of where a script is run from. It also makes the dependency explicit and discoverable, rather than hidden in a path manipulation at the top of each file.
-
-### youtube-study: test all scripts end-to-end
-
-Run each script in `youtube-study/` against real output files to confirm they work correctly after being moved from their original locations.
-
-**Scripts to test:**
-
-| Script | Input | How to test |
-| --- | --- | --- |
-| `analysis/analyze.py` | Live chat CSV from `ytdownload/livechat.py` | Run and verify superchat stats and author table are produced |
-| `analysis/infojson2csv.py` | Directory of `.info.json` files from a download | Run and verify all video rows appear in output CSV |
-| `analysis/filter_chat.py` | Kick VOD chat CSV | Run and verify filtered CSV has fewer rows; check dropped counts |
-| `analysis/add_vod_offset.py` | Kick VOD chat CSV + `metadata.json` | Run and verify `vod_offset` column is populated correctly |
-| `analysis/timestamp_converter.py` | *(interactive — no file input)* | Run and convert a known EST time; verify epoch output is correct |
-| `convertcsv/convertcsv.py` | Manually copied YouTube live chat text file | Run and verify CSV columns are populated correctly |
-| `word_frequency/word_freq.py` | Any `.txt` transcript file | Run and verify `_freq.txt` output lists expected words |
+Open to-do items for this repo are kept in an untracked to-do list (`_notes/TODO/`, one `todo_<topic>.md` per item, gitignored), so they can mention private details such as real video links. The items that used to be in this section, a shared package for the downloader's post-processing scripts and an end-to-end test of the `youtube-study/` scripts, were moved there on 2026-12-12.

@@ -1,12 +1,12 @@
 # YouTube Downloader Application
 
-A CLI tool for downloading YouTube videos, metadata, and transcripts using yt-dlp. Automatically converts subtitles to deduplicated text and live chat to CSV.
+A CLI tool for downloading YouTube videos, metadata, and transcripts using yt-dlp. Automatically converts subtitles to plain text and live chat to CSV.
 
 ## Features
 
 - Download video with best-quality audio+video (merged to MP4).
 - Download subtitles (English) and live chat, automatically converted to text and CSV.
-- Deduplicate transcript lines after conversion.
+- Remove repeated caption lines while converting subtitles to text. YouTube auto-captions repeat each line in the next caption block, so the raw `.vtt` has many back-to-back copies; the `.txt` keeps one of each.
 - Extract comments to CSV (opt-in).
 - `--metadata-only`: skip the video download and fetch subtitles, live chat, description, info JSON, and optionally comments.
 - `--transcript-only`: download and convert subtitles only.
@@ -26,8 +26,7 @@ youtube-downloader-app
 │   ├── downloader.py           # yt-dlp download logic
 │   ├── extract_comments.py     # Extract comments from info.json to CSV
 │   ├── livechat_to_csv.py      # Convert live chat NDJSON to CSV
-│   ├── vtt_to_text.py          # Convert VTT subtitle files to plain text
-│   ├── remove_dupe_lines.py    # Deduplicate transcript lines
+│   ├── vtt_to_text.py          # Convert VTT subtitle files to plain text (drops repeated lines)
 │   ├── firefox_cookie_export.py # Export Firefox cookies for yt-dlp
 │   ├── kick_live_downloader.py # Kick.com live stream downloader (Playwright + ffmpeg)
 │   └── kick_vod_downloader.py  # Kick.com VOD + chat downloader
@@ -99,7 +98,7 @@ python src/main.py [OPTIONS] "URL"
 | `--cookies` | Use cookies from Firefox for authenticated downloads |
 | `--comments` | Download and extract comments to CSV |
 | `--metadata-only` | Skip video; fetch subtitles, live chat, description, info JSON, and convert |
-| `--transcript-only` | Download subtitles only and convert to deduplicated text |
+| `--transcript-only` | Download subtitles only and convert to plain text |
 | `--comments-only` | Download comments only (no video/subtitles/live chat); extract to CSV (info JSON kept) |
 | `--video-only` | (Kick VOD or channel) Download video only, skip chat |
 | `--chat-only` | (Kick VOD or channel) Download chat only, skip video |

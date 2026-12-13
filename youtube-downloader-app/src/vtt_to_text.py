@@ -25,6 +25,8 @@ def vtt_to_text(vtt_file_path):
         if line.isdigit():
             continue
         cleaned = clean_line(line)
+        # Skip a line equal to the one before it: YouTube auto-captions repeat
+        # each line in the next cue, so the raw VTT has many back-to-back copies.
         if cleaned and cleaned != last_line:
             text_lines.append(cleaned)
             last_line = cleaned
