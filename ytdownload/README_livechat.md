@@ -8,7 +8,7 @@ A Python tool that captures YouTube live chat messages in real-time and automati
 - **Automatic Video Download**: Opens a new terminal window running yt-dlp to download the live stream
 - **Live Chat Capture**: Fetches and logs all chat messages, Super Chats, Super Stickers, and new sponsors
 - **Quota Management**: Intelligent API quota tracking to avoid exceeding daily limits
-- **Dynamic Polling**: Adjusts polling intervals based on API quota and expected stream duration
+- **Dynamic Polling**: Spaces out the chat checks so the daily quota lasts the expected stream length (`--hours`, default 8)
 - **CSV Export**: Saves chat logs with timestamps, authors, messages, and Super Chat amounts
 - **Cross-Platform**: Works on macOS, Linux, and Windows
 
@@ -53,7 +53,7 @@ A Python tool that captures YouTube live chat messages in real-time and automati
 Run the script:
 
 ```zsh
-python ytdownload/livechat.py [--cookies] [--no-video] ["URL or video ID"]
+python ytdownload/livechat.py [--cookies] [--no-video] [--hours N] ["URL or video ID"]
 python ytdownload/livechat.py --check-quota
 ```
 
@@ -62,29 +62,28 @@ python ytdownload/livechat.py --check-quota
 | `URL or video ID` | Optional. If you leave it out, the script prompts for it. Quote URLs, because zsh expands an unquoted `?`. |
 | `--cookies` | Download the video with your Firefox login cookies (`yt-dlp --cookies-from-browser firefox`). See [Downloading with cookies](#downloading-with-cookies---cookies). |
 | `--no-video` | Capture the chat only. No terminal is opened for yt-dlp. |
+| `--hours N` | Expected stream length in hours. Default 8. Sets how often the chat is checked so the daily quota lasts. See [Pacing the checks](#pacing-the-checks---hours). |
 | `--check-quota` | Show today's quota use and the time to the next reset, then exit. Uses no API key and no units. See [Checking your quota](#checking-your-quota). |
 
 The video is downloaded by default.
 
-You'll be prompted for:
+The only prompt is for the **YouTube URL or video ID**, and only if you didn't give it on the command line. It accepts any of these formats:
 
-1. **Expected stream duration** (in hours) - helps with quota management
-2. **YouTube URL or video ID**, unless you gave it on the command line - accepts any of these formats:
-   - Full URL: `https://www.youtube.com/watch?v=VIDEO_ID`
-   - Short URL: `https://youtu.be/VIDEO_ID`
-   - Live URL: `https://www.youtube.com/live/VIDEO_ID`
-   - Just the ID: `VIDEO_ID`
+- Full URL: `https://www.youtube.com/watch?v=VIDEO_ID`
+- Short URL: `https://youtu.be/VIDEO_ID`
+- Live URL: `https://www.youtube.com/live/VIDEO_ID`
+- Just the ID: `VIDEO_ID`
 
 ### Example
 
 ```txt
 $ python ytdownload/livechat.py --cookies "https://www.youtube.com/watch?v=VIDEO_ID"
-Enter expected live stream duration in hours (e.g., 4): 3
 
 Extracted video ID: VIDEO_ID
 Opening new terminal window to download live stream...
 
 Starting live chat capture...
+Stream length: 8 h (change with --hours). 1,999 checks left today, so checking about every 14.4 s.
 ```
 
 The script will:
@@ -119,7 +118,7 @@ The last row includes the termination reason (chat ended, quota exceeded, user i
 The script includes intelligent quota management:
 
 - Tracks API usage across multiple sessions
-- Calculates optimal polling intervals
+- Spaces out the chat checks to fit the expected stream length (see [Pacing the checks](#pacing-the-checks---hours))
 - Prevents quota exhaustion mid-stream
 - Stores quota data in `.youtube_quota.json`
 
@@ -137,6 +136,44 @@ YOUTUBE_DAILY_QUOTA=50000
 ```
 
 Leave it unset otherwise. A higher number here does not raise Google's limit: the script would keep polling and Google would answer `quotaExceeded`.
+
+### Pacing the checks (`--hours`)
+
+The script spreads the chat checks it can still afford today over the expected length of the stream. `--hours` is that length; the default is 8.
+
+- **Why pace at all:** a check costs 5 units, so a full day's 10,000 units pay for 2,000 checks. The fastest the script checks is once every 5 seconds, and at that rate 2,000 checks are used up after about 2 hours 47 minutes. A longer stream would lose the rest of its chat.
+- **How the wait is set:** before each check, wait = time left in the expected stream length ÷ checks left today. The wait is never shorter than 5 seconds, or than the wait YouTube asks for in its answer (`pollingIntervalMillis`).
+- **It follows the quota actually left:** the checks left come from `.youtube_quota.json`, which all sessions share. If an earlier session used half of today's quota, the same `--hours 8` waits twice as long. Two sessions running together both slow down.
+- **Slower checks lose no messages, up to a point:** each check collects everything posted since the previous one, up to 2,000 messages. Messages only appear on screen in larger batches. At the default's 14.4 seconds, a chat would need about 139 messages a second to pass 2,000. What YouTube does with the extra messages when a check comes too late is not known.
+- **Why the default is 8, longer than most streams:** the quota is spread evenly over the expected length, so a long guess spends less. A 3-hour stream uses 37.5% of a full quota under `--hours 8` and 75% under `--hours 4`. The price is that messages appear in a batch every 14 seconds instead of every 7. If you want them sooner and know the stream is short, pass a smaller number.
+- **If the stream runs past the expected length,** the checks slow down instead of stopping. The script never plans for less than one more hour, so from one hour before the expected end the wait starts to grow, and it keeps growing for as long as the stream overruns. The script prints a line when the expected length has passed. With `--hours 8` on a full quota, the wait is 14.4 seconds until hour 7, reaches about 39 seconds at hour 8, about 1.7 minutes at hour 9 and about 4.6 minutes at hour 10. Waits that long can pass the 2,000-message limit on a busy chat (about 7 messages a second at 4.6 minutes), so for a stream you expect to be very long, pass a larger `--hours` from the start.
+- **When the stream goes offline,** pacing stops. YouTube's answers then carry an `offlineAt` time, the chat closes some time after, and its messages can't be fetched once it has closed. The script prints a line at each step:
+  - For the first 2 minutes it checks at the fastest rate, to collect the last messages.
+  - If the chat is still open, it checks once a minute.
+  - If the chat is still open 30 minutes after the stream went offline, the capture stops, and the CSV's last row says so. This keeps a chat that never closes from using up the quota: the three steps cost at most about 260 units.
+
+  If the stream comes back, normal pacing resumes. Why, and what is still unknown: [programming_notes.md → livechat.py: the last messages when a chat ends](../_doc/programming_notes.md#livechatpy-the-last-messages-when-a-chat-ends).
+
+| `--hours` | Wait on a full quota (2,000 checks) | Wait with half the quota left (1,000 checks) |
+| --- | --- | --- |
+| 2 | 5 s (the minimum) | 7.2 s |
+| 4 | 7.2 s | 14.4 s |
+| 8 (default) | 14.4 s | 28.8 s |
+| 12 | 21.6 s | 43.2 s |
+
+When capture starts, the script prints what it worked out:
+
+```text
+Stream length: 8 h (change with --hours). 1,999 checks left today, so checking about every 14.4 s.
+```
+
+The line shows the first wait. The wait is worked out again before every check, so it changes if another session uses quota in the meantime.
+
+#### In plain English
+
+Think of a road trip on one tank of fuel with no petrol station on the way. If you know the trip takes 8 hours, you drive a little slower so the tank lasts. `--hours` is how long you expect the trip to be, and the script picks the speed. If the tank is already half empty when you set off, it drives slower still. Driving slower loses nothing here: each stop picks up every message that was waiting.
+
+The script assumes a long trip (8 hours) unless you say otherwise, because arriving with fuel to spare costs nothing and running dry loses the end of the chat. And if the trip turns out longer than planned, it doesn't drive on at the same speed until the tank is empty. It keeps slowing down, always saving enough for another hour, so it is still moving when the stream ends.
 
 ### Checking your quota
 
@@ -215,7 +252,7 @@ All errors are logged, and the CSV file includes the termination reason.
 ## Tips
 
 - Start the script shortly after the stream begins for complete coverage
-- Set expected duration accurately for better quota management
+- For a stream longer than 8 hours, pass `--hours` with the expected length (see [Pacing the checks](#pacing-the-checks---hours))
 - The yt-dlp download will capture from the start of the live stream
 - Chat logs are flushed to disk every 5 minutes to prevent data loss
 - You can safely interrupt with Ctrl+C - progress is saved
@@ -231,7 +268,7 @@ All errors are logged, and the CSV file includes the termination reason.
 ### "API quota exceeded"
 
 - Wait until the next day (resets at midnight Pacific Time)
-- Reduce polling frequency by increasing expected duration
+- Check less often by passing a larger `--hours` (see [Pacing the checks](#pacing-the-checks---hours))
 - Don't run several `livechat.py` sessions at once: they share one daily quota
 - Get the chat without the API: `youtube-downloader-app` saves live chat with yt-dlp, which needs no API key (see its [README](../youtube-downloader-app/README.md))
 - Ask Google for more quota: see [Requesting more quota](#requesting-more-quota). Don't use extra API keys from other projects; YouTube's policies allow one project per app

@@ -2,6 +2,7 @@
 
 *Troubleshooting log — add new entries here when you encounter and solve a specific problem. Include: date, problem, cause, fix, and references, plus an "In plain English" subsection explaining it without jargon. For reference tables, API links, and conceptual notes organized by topic, use [programming_reference.md](programming_reference.md).*
 
+- [livechat.py: the last messages when a chat ends](#livechatpy-the-last-messages-when-a-chat-ends)
 - [A scan of changed files skipped a new file: git diff lists tracked files only](#a-scan-of-changed-files-skipped-a-new-file-git-diff-lists-tracked-files-only)
 - [livechat.py: quota day reset on Eastern time, not Pacific](#livechatpy-quota-day-reset-on-eastern-time-not-pacific)
 - [Kick VOD "405 Method Not Allowed": Kick retired the video details endpoint](#kick-vod-405-method-not-allowed-kick-retired-the-video-details-endpoint)
@@ -27,6 +28,64 @@
 - [VS Code black screen UI](#vs-code-black-screen-ui)
 - [Update GitHub CLI passphrase & add once](#update-github-cli-passphrase--add-once)
 - [yt-dlp downloading audio-only webm](#yt-dlp-downloading-audio-only-webm)
+
+## livechat.py: the last messages when a chat ends
+
+- *Sun, Dec 13, 2026*
+- **Session:** [chat-summary_2026-12-13.md](claude_summaries/chat-summary_2026-12-13.md)
+
+**Background (what `--hours` does):** each chat check costs 5 quota units, and a day's quota pays for 2,000 checks. `--hours` is the expected stream length (default 8). The script divides the time left by the checks left and waits that long between checks, so the quota lasts the whole stream. On a full quota, 8 hours gives a wait of about 14.4 seconds; with less quota left, or once a stream runs past its expected length, the wait can reach a minute or more. The full explanation, with a table and a plain-English part, is in [README_livechat.md → Pacing the checks](../ytdownload/README_livechat.md#pacing-the-checks---hours).
+
+**Problem:** can that wait lose the messages posted just before the chat ends? Does YouTube hand over the last messages, or only answer "chat ended"?
+
+**Cause:** Google's documentation does not settle it. What it does say:
+
+- Once a chat has ended, every request gets HTTP 403 with the reason `liveChatEnded`, and no messages. The older `chatEndedEvent` message type is "no longer emitted", so the error is the only end signal.
+- "After the broadcast ends, live chat is no longer available for that event." So messages that were not collected in time cannot be fetched through this API afterwards.
+- A successful answer from `liveChatMessages.list` can carry `offlineAt`: "The date and time when the underlying livestream went offline", "only present if the stream is already offline". That field could not appear in a successful answer unless some answers still arrive after the stream stops. This is an inference; Google does not say it outright.
+- How long the chat stays open after the stream goes offline is not stated. A search found no measurement by other developers.
+
+So there is a window between "stream offline" and "chat closed" in which the last messages can still be collected, and its length is unknown. A check that falls after the window gets the 403 and loses whatever was posted since the previous check. Before this fix the script ignored `offlineAt` and kept its paced wait until the 403 arrived.
+
+**Fix (v3.7.0):** as soon as an answer carries `offlineAt`, `_calculate_polling_interval()` stops pacing. It works in three steps, timed from the moment the script first sees the stream offline:
+
+| Time since the stream was seen offline | Wait between checks | Most it can cost |
+| --- | --- | --- |
+| 0 to 2 minutes | The shortest allowed: 5 seconds, or YouTube's `pollingIntervalMillis` if longer | 24 checks, 120 units |
+| 2 to 30 minutes | 60 seconds | 28 checks, 140 units |
+| After 30 minutes | The capture stops, with the reason in the CSV's last row | 0 |
+
+- **Why limits at all:** without them, a chat that stays open after its stream would be checked every 5 seconds for as long as it stays open, about 3,600 units an hour.
+- **Why so little is lost by slowing down:** the first answer that says "offline" already contains everything posted up to then. Later checks only collect what is typed after the stream is over.
+- **The three numbers** are constants at the top of `livechat.py` (`OFFLINE_FAST_SECONDS`, `OFFLINE_SLOW_WAIT_SECONDS`, `OFFLINE_STOP_SECONDS`). They are guesses, since the length of the window is unknown.
+- **A second fix was needed for the first one to work.** The loop worked out a wait, fetched the next answer, and only then slept. So each wait came from the answer before the newest one, and the first "offline" answer was still followed by one full paced wait. The loop now sleeps before each check, so the wait comes from the newest answer.
+
+Checked offline against a made-up stream and a made-up clock: a chat that never closes (24 fast checks, 28 slow ones, then the stop row), a chat that closes after 40 seconds, and a stream that comes back live. Not checked against a real stream.
+
+**Still open:**
+
+- Whether anything is lost in practice. Test: capture one stream with `livechat.py` and with the downloader app's chat download, then compare the last rows of the two files.
+- How long YouTube keeps a chat open. In a real capture, the time between the "stream has gone offline" line and the end of the capture is the answer; tune the three numbers from that.
+- The fast checks need quota that is still unspent. The pacing used to spend the last of it at the expected end. It now always keeps some back by never planning for less than one more hour ([README_livechat.md → Pacing the checks](../ytdownload/README_livechat.md#pacing-the-checks---hours)), but after a long overrun little is left: in the offline test, a 10-hour stream under `--hours 8` ended with 60 units, enough for 12 checks.
+
+**References:**
+
+- [LiveChatMessages resource](https://developers.google.com/youtube/v3/live/docs/liveChatMessages): the `liveChatEnded` and "no longer available" wording
+- [LiveChatMessages: list](https://developers.google.com/youtube/v3/live/docs/liveChatMessages/list): `offlineAt`, `pollingIntervalMillis`, `nextPageToken`
+- [REST reference: liveChatMessages](https://developers.google.com/youtube/data/reference/rest/v3/liveChatMessages) and [liveChatMessages.list](https://developers.google.com/youtube/data/reference/rest/v3/liveChatMessages/list): the same facts in the newer reference
+- [LiveChatMessages: streamList](https://developers.google.com/youtube/v3/live/docs/liveChatMessages/streamList): the streaming alternative to polling, not used by the script
+- [YouTube Live Streaming API errors](https://developers.google.com/youtube/v3/live/docs/errors) and [YouTube Data API errors](https://developers.google.com/youtube/data/reference/rest/v3/errors): the error table that lists `liveChatEnded`
+- Two public projects that handle the same error, found in the search: [one that resets its stored chat ID on `liveChatEnded`](https://github.com/clear-bg/NSS-Result-Tracker/pull/420) and [one that concludes an ended chat cannot be fetched](https://github.com/shinjo15/agent_moderator/issues/38)
+
+### In plain English (last messages when a chat ends)
+
+Picture a shop with a letterbox that you empty every so often. While the shop is open, it doesn't matter much how often you come by: the letters wait for you. But when the shop closes for good, the letterbox is sealed, and anything still inside is gone.
+
+YouTube's chat works the same way. The script empties the letterbox every few seconds, and it spaces its visits out to save its daily allowance (that spacing is what `--hours` sets). The risk is at closing time: if the box is sealed between two visits, the last few letters are lost. Google's manual doesn't say how long the box stays open after the stream stops.
+
+It does give a warning sign, though. Once the stream has stopped, each answer includes a note saying "the stream went offline at this time". The script now watches for that note. When it appears, the script stops saving its allowance and comes by as often as it is allowed, so it has the best chance of one last visit before the box is sealed.
+
+It doesn't keep that up for ever, because some boxes are never sealed. After two minutes of frequent visits it comes by once a minute, and after half an hour it stops coming and writes down why. By then it already has every letter posted while the shop was open.
 
 ## A scan of changed files skipped a new file: git diff lists tracked files only
 

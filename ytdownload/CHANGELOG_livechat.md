@@ -9,6 +9,24 @@ Versions 4, 6, 7, 10, and 14 were committed to this repository before `livechat.
 
 ---
 
+## [3.7.0] - 2026-12-13
+
+### Added
+
+- `--hours N` sets the expected stream length, which the script uses to space out the chat checks so the daily quota lasts. Zero, a negative number or text is refused with a usage error.
+- When capture starts, one line in the terminal shows the stream length, the checks left today and the resulting wait between checks.
+
+### Changed
+
+- The `Enter expected live stream duration in hours` prompt is removed. The script assumes 8 hours unless `--hours` is given. The old default in the code was 4; a longer default spreads the quota more thinly, so a stream of ordinary length uses less of it.
+- The pacing never plans for less than one more hour of stream. Before, it spent the last of the quota at the expected end, and a stream that ran longer was not captured from then on. Now the checks slow down from one hour before the expected end and keep slowing while the stream overruns. A line is printed when the expected length has passed.
+- Once YouTube's answer shows that the stream has gone offline (`offlineAt`), the script checks at the fastest allowed rate for 2 minutes, then once a minute, and stops the capture if the chat is still open after 30 minutes. It prints a line at each step. A chat's messages can't be fetched after it closes, so a long wait at the end could have lost the last ones; the limits keep a chat that stays open from using up the quota (at most about 260 units).
+- The script now waits before each chat check instead of after it, so the wait comes from the newest answer. Before, the wait lagged one answer behind, and the second check of a session followed the first with no wait at all.
+
+### Fixed
+
+- After a `rateLimitExceeded` error the script retried with the answer it already had and wrote that answer's messages to the CSV a second time. Each answer is now written once.
+
 ## [3.6.0] - 2026-12-07
 
 ### Added

@@ -86,12 +86,13 @@ All main scripts have interactive `main()` functions that prompt for input. They
 ### Live Chat Capture
 
 ```bash
-python livechat.py [--cookies] [--no-video] ["URL or video ID"]
+python livechat.py [--cookies] [--no-video] [--hours N] ["URL or video ID"]
 python livechat.py --check-quota
 ```
 
 Captures live chat messages in real-time. Automatically:
 
+- Spaces out the chat checks so the daily quota lasts the expected stream length: 8 hours unless you pass `--hours`. See [Pacing the checks](README_livechat.md#pacing-the-checks---hours).
 - Opens a new terminal window to download the video via yt-dlp. `--cookies` adds `--cookies-from-browser firefox` to that download, and `--no-video` skips it. See [README_livechat.md](README_livechat.md).
 - Tracks API quota usage and prints a quota summary when the session ends. `--check-quota` shows today's use without starting a session. See [Checking your quota](README_livechat.md#checking-your-quota).
 - Exports to CSV with Eastern Time timestamps

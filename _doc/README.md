@@ -60,7 +60,7 @@ This table is a scan list: each row names the topics only. The detail is in the 
 | `chat-summary_2026-12-05.md` | Link root README to Kick live-stream instructions; Kick VOD 405 fix (2.7.1) |
 | `chat-summary_2026-12-07.md` | YouTube API quota: Pacific reset, configurable limit, requesting more (livechat 3.5.0); quota summary and check (3.6.0); zsh file lists in checks |
 | `chat-summary_2026-12-12.md` | Limit and sort YouTube comments (2.8.0); search for the error text first; Kick channel's newest VODs (2.9.0); drop duplicate transcript copy (2.10.0); split mixed changes into two commits |
-| `chat-summary_2026-12-13.md` | Trim the CLAUDE.md files against Anthropic's harness guidance; include new files in scans |
+| `chat-summary_2026-12-13.md` | Trim the CLAUDE.md files against Anthropic's harness guidance; include new files in scans; live chat stream-length flag (3.7.0) |
 
 ### `2024/`
 

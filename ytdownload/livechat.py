@@ -1,6 +1,6 @@
 # livechat.py
 #   - See README_livechat.md for usage instructions and CHANGELOG_livechat.md for version history.
-#   - Usage: python livechat.py [--cookies] [--no-video] [URL or video ID]
+#   - Usage: python livechat.py [--cookies] [--no-video] [--hours N] [URL or video ID]
 #            python livechat.py --check-quota
 #   - Sign in to 1Password with `eval $(op signin)` and password to use environment variable secrets.
 #   - On first run, this script will automatically prompt you to sign in to 1Password if needed.
@@ -120,6 +120,18 @@ DEFAULT_DAILY_QUOTA = 10000
 QUOTA_TIMEZONE = pytz.timezone('US/Pacific')
 # Google's own count, which includes every app using the same Cloud project
 GOOGLE_QUOTAS_PAGE = "https://console.cloud.google.com/iam-admin/quotas"
+# Expected stream length when --hours isn't given. It sets the wait between chat
+# checks so the quota lasts the whole stream (README_livechat.md → "Pacing the checks").
+DEFAULT_EXPECTED_HOURS = 8.0
+# The pacing never plans for less than this much more stream. Without it the
+# plan spends the last of the quota at the expected end, and a stream that runs
+# longer is not captured from then on. With it the checks slow down instead.
+MIN_PLANNING_SECONDS = 3600
+# After the stream goes offline: check at the fastest rate for the first period,
+# then at the slow wait, and stop the capture if the chat is still open at the limit.
+OFFLINE_FAST_SECONDS = 120
+OFFLINE_SLOW_WAIT_SECONDS = 60
+OFFLINE_STOP_SECONDS = 1800
 
 def get_daily_quota_limit() -> int:
     """Return the daily quota limit from YOUTUBE_DAILY_QUOTA, or the default of 10,000.
@@ -336,7 +348,7 @@ def print_quota_status(quota_manager: Optional[QuotaManager] = None, max_session
         print(f"  {started}  {entry['note'][len('Start session '):]}")
 
 class YouTubeLiveChatFetcher:
-    def __init__(self, expected_duration_hours: float = 4.0, quota_manager: Optional[QuotaManager] = None):
+    def __init__(self, expected_duration_hours: float = DEFAULT_EXPECTED_HOURS, quota_manager: Optional[QuotaManager] = None):
         self.api_key = get_youtube_api_key()
         self.youtube = build('youtube', 'v3', developerKey=self.api_key)
         self.utc = pytz.UTC
@@ -458,21 +470,71 @@ class YouTubeLiveChatFetcher:
                     return
 
                 chat_response = self._get_initial_chat_response(live_chat_id)
+                logging.info(self._pacing_message(chat_response, start_time))
+                offline_since: Optional[float] = None  # When this run first saw the stream offline
+                offline_slow_noted = False
+                overrun_noted = False
+                # False while chat_response still has to be written to the CSV. A retry
+                # after an API error comes round with the same answer; this keeps its
+                # messages from being written a second time.
+                response_written = False
 
                 while chat_response:
                     remaining_quota = self.quota_manager.remaining_quota()
-                    polling_interval = self._calculate_polling_interval(chat_response, start_time, remaining_quota)
-                    try:
-                        last_flush_time = self._process_chat_response(
-                            chat_response, writer, f, last_flush_time, flush_interval
+                    just_went_offline = False
+                    if not chat_response.get('offlineAt'):
+                        offline_since = None  # Live (or live again): normal pacing
+                        offline_slow_noted = False
+                    elif offline_since is None:
+                        offline_since = time.time()
+                        just_went_offline = True
+                    polling_interval = self._calculate_polling_interval(
+                        chat_response, start_time, remaining_quota, offline_since
+                    )
+                    if offline_since is not None:
+                        if just_went_offline:
+                            logging.info(
+                                f"The stream has gone offline. Checking every {polling_interval:.1f} s "
+                                f"for {OFFLINE_FAST_SECONDS // 60} minutes to collect the last messages."
+                            )
+                        elif time.time() - offline_since >= OFFLINE_FAST_SECONDS and not offline_slow_noted:
+                            offline_slow_noted = True
+                            logging.info(
+                                f"The chat is still open. Checking every {polling_interval:.0f} s until it closes, "
+                                f"for up to {OFFLINE_STOP_SECONDS // 60} minutes after the stream went offline."
+                            )
+                    elif not overrun_noted and time.time() - start_time > self.expected_duration:
+                        overrun_noted = True
+                        logging.info(
+                            f"The stream has run past the expected {self.expected_duration / 3600:g} h. "
+                            f"Checks are slowing so the quota lasts: now about every {polling_interval:.0f} s."
                         )
+                    try:
+                        if not response_written:
+                            last_flush_time = self._process_chat_response(
+                                chat_response, writer, f, last_flush_time, flush_interval
+                            )
+                            response_written = True
+
+                        if offline_since is not None and time.time() - offline_since >= OFFLINE_STOP_SECONDS:
+                            termination_reason = (
+                                f"Stream offline for {OFFLINE_STOP_SECONDS // 60} minutes and the chat "
+                                "is still open; stopped to save quota."
+                            )
+                            logging.info(termination_reason)
+                            break
 
                         if remaining_quota < self.LIVE_CHAT_MESSAGES_COST:
                             termination_reason = "Quota exhausted before next poll."
                             logging.info(termination_reason)
                             break
 
+                        # Wait before the next check, not after it, so the wait
+                        # always comes from the newest answer (e.g. one that
+                        # has just reported the stream offline).
+                        time.sleep(polling_interval)
                         chat_response = self._get_next_chat_response(chat_response, live_chat_id)
+                        response_written = False
 
                     except HttpError as e:
                         try:
@@ -481,8 +543,7 @@ class YouTubeLiveChatFetcher:
                             logging.info(str(ex))
                             termination_reason = str(ex)
                             break  # Exit the loop gracefully
-                        time.sleep(polling_interval)
-                        continue  # Retry after handling the error
+                        continue  # Retry after handling the error (the loop waits before the next check)
                     except QuotaExceeded as ex:
                         logging.info(str(ex))
                         termination_reason = str(ex)
@@ -491,9 +552,6 @@ class YouTubeLiveChatFetcher:
                         logging.error(f"An unexpected error occurred: {e}")
                         termination_reason = f"An unexpected error occurred: {e}"
                         break
-
-                    if chat_response:
-                        time.sleep(polling_interval)
 
             except KeyboardInterrupt:
                 logging.info("Interrupted by user.")
@@ -595,17 +653,40 @@ class YouTubeLiveChatFetcher:
         self,
         chat_response: Dict[str, Any],
         start_time: float,
-        remaining_quota: int
+        remaining_quota: int,
+        offline_since: Optional[float] = None
     ) -> float:
         interval_hint_ms = chat_response.get('pollingIntervalMillis', 5000)
         interval_hint = max(interval_hint_ms / 1000.0, 5.0)
 
+        # The stream has gone offline, so the chat is about to close, and its
+        # messages can't be fetched afterwards. Stop pacing and check as often
+        # as allowed for a short time, then once a minute so a chat that stays
+        # open can't drain the quota. offline_since is when this run first saw
+        # the stream offline. (_doc/programming_notes.md → "livechat.py: the
+        # last messages when a chat ends".)
+        if chat_response.get('offlineAt'):
+            offline_for = time.time() - offline_since if offline_since is not None else 0.0
+            if offline_for < OFFLINE_FAST_SECONDS:
+                return interval_hint
+            return max(interval_hint, OFFLINE_SLOW_WAIT_SECONDS)
+
         elapsed = max(time.time() - start_time, 0.0)
-        remaining_time = max(self.expected_duration - elapsed, 5.0)
+        remaining_time = max(self.expected_duration - elapsed, MIN_PLANNING_SECONDS)
         remaining_calls = max(remaining_quota // self.LIVE_CHAT_MESSAGES_COST, 1)
 
         budget_interval = remaining_time / remaining_calls if remaining_calls else remaining_time
         return max(interval_hint, budget_interval, 5.0)
+
+    def _pacing_message(self, chat_response: Dict[str, Any], start_time: float) -> str:
+        """Describe what --hours turns into: the checks left today and the wait between them."""
+        remaining_quota = self.quota_manager.remaining_quota()
+        checks_left = remaining_quota // self.LIVE_CHAT_MESSAGES_COST
+        wait = self._calculate_polling_interval(chat_response, start_time, remaining_quota)
+        return (
+            f"Stream length: {self.expected_duration / 3600:g} h (change with --hours). "
+            f"{checks_left:,} checks left today, so checking about every {wait:.1f} s."
+        )
 
     def _process_chat_response(self, chat_response: Dict[str, Any], writer: csv.writer,
                                file_handle, last_flush_time: float, flush_interval: int) -> float:
@@ -805,6 +886,17 @@ def open_terminal_with_ytdlp(video_id: str, use_cookies: bool = False) -> bool:
 
     return True
 
+def positive_hours(text: str) -> float:
+    """argparse type for --hours: a number greater than zero."""
+    try:
+        value = float(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"'{text}' is not a number of hours")
+    # The second test rejects 'nan' and 'inf', which float() accepts
+    if value <= 0 or value != value or value == float('inf'):
+        raise argparse.ArgumentTypeError("hours must be a number greater than 0")
+    return value
+
 def parse_args(argv=None) -> argparse.Namespace:
     """Parse the command-line arguments."""
     arg_parser = argparse.ArgumentParser(
@@ -823,6 +915,11 @@ def parse_args(argv=None) -> argparse.Namespace:
         help="Capture the chat only; don't open a terminal to download the video.",
     )
     arg_parser.add_argument(
+        "--hours", type=positive_hours, default=DEFAULT_EXPECTED_HOURS, metavar="N",
+        help="Expected stream length in hours (default %(default)g). "
+             "Sets how often the chat is checked so the daily quota lasts.",
+    )
+    arg_parser.add_argument(
         "--check-quota", action="store_true",
         help="Show today's API quota use and the time to the next reset, then exit. "
              "Reads the local count only: no API key, no units used.",
@@ -837,8 +934,7 @@ def main():
         print_quota_status()
         return
 
-    expected_duration_hours = float(input("Enter expected live stream duration in hours (e.g., 4): "))
-    fetcher = YouTubeLiveChatFetcher(expected_duration_hours=expected_duration_hours)
+    fetcher = YouTubeLiveChatFetcher(expected_duration_hours=args.hours)
 
     # Accept full YouTube URL or video ID, from the command line or a prompt
     url_input = args.url if args.url else input("Enter YouTube URL or video ID: ")

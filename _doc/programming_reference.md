@@ -856,7 +856,7 @@ An empty result from a check (grep, a linter, Pylance, a test) proves nothing un
 - **The command never started.** zsh aborts a command when an unquoted glob matches nothing (`no matches found`), so a scan written as `grep … --include=*.md || echo "clean"` printed "clean" without searching. The full story is in [Chat usernames in tracked files, and a PII scan that silently didn't run](#chat-usernames-in-tracked-files-and-a-pii-scan-that-silently-didnt-run-2026-10-27). Check the exit status: for grep, `0` means found, `1` none, `2` error.
 - **The files were passed as one name.** A file list stored in a zsh variable reaches grep as a single file name that doesn't exist (exit `2`), and `| xargs grep` hides that kind of error on macOS. Pass the list as `$(...)`. See [A command stored in a variable: zsh doesn't split it into words](#a-command-stored-in-a-variable-zsh-doesnt-split-it-into-words).
 - **A new file wasn't in the list.** `git diff --name-only` lists tracked files only, so a file created in the session is left out of a scan built on it. Add the untracked files with `git ls-files --others --exclude-standard`. See [programming_notes.md → A scan of changed files skipped a new file](programming_notes.md#a-scan-of-changed-files-skipped-a-new-file-git-diff-lists-tracked-files-only).
-- **The file wasn't covered.** The markdownlint extension and Pylance only analyse files that are open in the editor. The VS Code diagnostics tool returns an empty list for an unopened file. A result for a file that was really checked includes `linesInFile`.
+- **The file wasn't covered.** The markdownlint extension and Pylance only analyse files that are open in the editor. The VS Code diagnostics tool returns an empty list for an unopened file. A result for a file that was really checked includes `linesInFile`. (markdownlint is no longer checked this way: see [Which checks need the file open in the editor](#which-checks-need-the-file-open-in-the-editor).)
 - **The check ran too early.** Diagnostics read between two edits can show problems that are only temporary (a link to a heading that the next edit adds), and they can't see problems a later edit introduces. Only a run after the last edit counts.
 - **The status read belonged to a different command.** After `check | tail`, the exit status is `tail`'s, which is almost always success. See [A pipeline's exit status is the last command's](#a-pipelines-exit-status-is-the-last-commands).
 
@@ -923,6 +923,13 @@ What decides whether a PII scan can be trusted:
 
 The editor-based checks are the reverse case: they see only open files. How to tell whether such a check really covered a file is in [A check only counts if it ran](#a-check-only-counts-if-it-ran).
 
+There is one case where an editor-based check reaches a file that is not open. When Claude changes a file with its Edit or Write tool, the editor sends back that file's problems together with the result of the change. A test on 2026-12-13 confirmed it: a broken link put into a Markdown file that was not open brought back markdownlint's MD051 warning, after an Edit and after a Write, and fixing the link brought back nothing. Two limits:
+
+- **Silence is not proof.** A problem is reported; a clean file returns nothing, which looks the same as the check not running.
+- **Only Edit and Write trigger it.** A change made by a script (`sed`, a shell append) brings back no report.
+
+For markdownlint the repo accepts those limits and treats "no report" as clean, because a missed style warning is cheap and shows up the next time the file is opened. The rule is in the root `CLAUDE.md` → "Documentation". For anything that guards private details, the stricter rule still applies.
+
 ### One home for each fact
 
 Added on 2026-12-02, after a review of the `rename_outputs.py` commit. About 70% of that commit's words were documentation, and several facts were explained in full in more than one file.
@@ -963,6 +970,8 @@ When none of these fits, ask who will look for the fact and where they will look
 The rules covered here come down to four habits. Make sure a safety check really looked before believing "nothing found", like checking a smoke detector has a battery. Show changes as a before-and-after comparison, so they can be reviewed at a glance. Write documents so they still make sense to someone who lands in the middle of the page or has it read aloud. And keep real names and viewing history out of anything that will be published.
 
 On which checks need a file open: there are two kinds of checker. Search tools run in the terminal work like someone going to the filing cabinet and reading the saved page, so it makes no difference whether the page is also open on your desk. The spelling-and-style checkers built into the editor (markdownlint for documents, Pylance for code) only look at pages that are open on the desk. The search for private names is the first kind, so files don't need to be open for it. Its weak point is different: it only finds the names it was told to look for.
+
+There is one shortcut for the style checker. When Claude itself changes a page, the editor glances at that page and calls out anything wrong, even if the page isn't on the desk. It says nothing when the page is fine. So for document style the rule is now "no complaint means fine", like a proofreader who only speaks up about mistakes. That is good enough for commas and headings, and not good enough for private names, which still get a search that proves it looked.
 
 On one home for each fact: think of a family recipe. If it is written out in full in three notebooks and you later change the amount of salt, you have to remember all three, and the one you forget is now wrong. It is better to write it out once and have the other notebooks say "see the blue notebook, page 12". The explanations themselves stay as long as they need to be, because they are how you learn the project. The rule only removes the extra copies.
 

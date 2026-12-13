@@ -63,12 +63,12 @@ Run:
 
 ```zsh
 cd ytdownload
-python livechat.py [--cookies] [--no-video] ["URL or video ID"]
+python livechat.py [--cookies] [--no-video] [--hours N] ["URL or video ID"]
 ```
 
 Then:
 
-1. Enter the expected stream duration, and the YouTube URL or `VIDEO_ID` if you didn't give it on the command line.
+1. Enter the YouTube URL or `VIDEO_ID` if you didn't give it on the command line. For a stream longer than 8 hours, pass `--hours` (see [Pacing the checks](ytdownload/README_livechat.md#pacing-the-checks---hours)).
 2. The video downloads in a new terminal by default. Pass `--no-video` for chat only, or `--cookies` to download with Firefox login cookies.
 3. Monitor progress in the terminal; output files (CSV, video) will be written into the current folder.
 
