@@ -13,7 +13,7 @@ CLI tools for downloading YouTube and Kick.com videos, metadata, transcripts, an
 
 | File | Purpose |
 | --- | --- |
-| `src/main.py` | CLI entry point (click) — YouTube and Kick live stream URLs |
+| `src/main.py` | CLI entry point (click) — YouTube, Kick live stream, VOD and channel `/videos` URLs |
 | `src/downloader.py` | yt-dlp download logic (video, metadata-only, transcript-only modes) |
 | `src/kick_vod_downloader.py` | Kick VOD + full chat history downloader (standalone CLI) |
 | `src/kick_live_downloader.py` | Kick live stream downloader — Playwright + ffmpeg, m3u8 auto-detection |
@@ -57,6 +57,9 @@ python src/main.py --comments-only --max-comments 100 --max-comment-replies 0 --
 # YouTube channel: 10 newest videos, resumable (skips IDs already in the archive)
 python src/main.py --max-videos 10 --archive channel_archive.txt "https://www.youtube.com/@ChannelName/videos"
 
+# Kick channel: 5 newest finished VODs (live stream skipped), resumable
+python src/main.py --max-videos 5 --archive kick_archive.txt "https://kick.com/username/videos"
+
 # Kick live stream (yt-dlp first, Playwright fallback auto)
 python src/main.py "https://kick.com/username"
 
@@ -79,6 +82,7 @@ python src/kick_vod_downloader.py --chat-only "https://kick.com/username/videos/
 - **Output folders:** YouTube → `outputN/`; Kick VOD → `kick_outputN/`. A new folder is created per run.
 - **Kick VOD chat API:** `GET web.kick.com/api/v1/chat/{channel_id}/history?start_time=ISO8601`. Time-windowed polling in 5-second windows from `start_time` to `start_time + duration`. 300 ms delay between requests is safe; increase with `--chat-delay` if 429s appear.
 - **Kick VOD details (v2.7.1):** `GET kick.com/api/v1/video/{uuid}` is retired (`405`, `Allow: DELETE`), and the old list `kick.com/api/v2/channels/{slug}/videos` has an empty `source`. Details come from `GET web.kick.com/api/v1/channels/{channel_id}/videos` (`data[]`, keyed by the UUIDv7 `id` that browser URLs use; top-level `title`, `start_time`, `duration` in seconds, `channel.id`/`slug`, `is_live`; about 30 days of VODs), with `channel_id` from `kick.com/api/v2/channels/{slug}`. A legacy UUIDv4 is matched through the old list's `video.uuid` → `start_time` (±5 s). Never hand yt-dlp a legacy-UUID URL: its `kick:vod` extractor (≥ 2026.10.26) accepts only UUIDv7 ([yt-dlp #17284](https://github.com/yt-dlp/yt-dlp/issues/17284)), so the script rebuilds the page URL from the list's `id`. Details: `_doc/programming_notes.md` → "Kick VOD 405 Method Not Allowed".
+- **Kick channel downloads (v2.9.0):** `kick.com/<user>/videos` routes to `download_channel()` (yt-dlp has no Kick channel-list extractor). The list from `fetch_vod_list()` includes the current stream (`is_live: true`, `duration: 0`); `list_vods()` drops it before `--max-videos` is applied. The archive uses `kick <id>` lines, written only after `download_vod()` returns. User guide: README → "Kick channel: newest VODs".
 - **Kick `duration` field:** May be seconds or milliseconds. Values > 259200 (3 days in seconds) are treated as milliseconds and divided by 1000.
 - **`vod_offset` column:** First column of `<title>_chat.csv`. Formatted `H:MM:SS`. Gives the playback position in the video for each chat message: `message_timestamp − vod_start_time`. Use it to seek directly in VLC/mpv/video editors.
 - **Comments and channels:** `--comments` only processes the most recently created `.info.json`. Do not use `--comments` when downloading a channel (multiple videos).

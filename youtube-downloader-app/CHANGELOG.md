@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.9.0] - 2026-12-12
+
+### Added
+
+- Kick channel downloads: `main.py` accepts a channel's video page, `kick.com/<username>/videos`, and downloads its newest finished VODs, each into its own `kick_outputN/` folder exactly as a single VOD URL does. `--max-videos N` takes the N newest; without it, every VOD Kick still lists (about 30 days, one response, no pages). A stream that is live now is left out before counting. `--archive FILE` skips VODs already recorded as `kick <id>` lines and records each one after it downloads without error. One failed VOD is reported and the run goes on, ending with an error that lists the failures. `--video-only`, `--chat-only` and `--chat-delay` apply to every VOD; the YouTube-only options are rejected. See README → "Kick channel: newest VODs".
+- `kick_vod_downloader.py`: new `fetch_vod_list()` (shared by `find_vod()`), `list_vods()` (finished VODs, newest first), `parse_channel_url()` and `download_channel()`. The body of `main()` after the lookup moved into `download_vod()`; the standalone command behaves as before.
+- The chat download prints its minimum time (windows × delay) before it starts.
+
+### Changed
+
+- `--max-videos` and `--archive` are still rejected for a single Kick VOD or live stream URL, with a message pointing to the channel `/videos` page.
+
 ## [2.8.0] - 2026-12-12
 
 ### Added

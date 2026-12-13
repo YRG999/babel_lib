@@ -26,7 +26,7 @@ Steps for the shared `venv/` are in the root `README.md`. External tools (`ffmpe
 
 One line each. Scripts are run directly (`python youtube-downloader-app/src/main.py "URL"`); each README has the commands and the detail.
 
-- `youtube-downloader-app/` — primary downloader for YouTube (video, metadata, transcripts, live chat) and Kick (VODs, live streams). Entry point `src/main.py`; output in `outputN/` and `kick_outputN/`. Has its own `CLAUDE.md`.
+- `youtube-downloader-app/` — primary downloader for YouTube (video, metadata, transcripts, live chat) and Kick (VODs, a channel's newest VODs, live streams). Entry point `src/main.py`; output in `outputN/` and `kick_outputN/`. Has its own `CLAUDE.md`.
 - `ytdownload/` — live-stream tools: `livechat.py` (live chat via the YouTube Data API; key in `.env`, 10,000 quota units/day) and `captions.py` (live transcription, Apple Silicon only). Has its own `CLAUDE.md`.
 - `youtube-study/` — stand-alone tools, run manually on the downloaders' output and never imported by them: `analysis/`, `convertcsv/`, `word_frequency/`, `organize/`.
 - `dir_compare/dir_compare.sh` — copies files missing in a destination; `--dry-run` previews, `--compare` reports both directions.

@@ -41,3 +41,34 @@
 ### In plain English
 
 The downloader could only fetch every comment on a video, which takes close to an hour on a busy one. It can now be told to fetch a set number, most popular or most recent first, with or without replies. The new switches are the same dials the underlying tool (yt-dlp) already has, given readable names. A one-minute download with the new switches also showed that an old error is gone, which would otherwise have needed the hour-long run.
+
+## Session 2
+
+### Download a Kick channel's newest VODs (youtube-downloader-app 2.9.0)
+
+- **Request:** can `main.py` take a Kick channel page, `kick.com/<username>/videos`, and download the latest N videos, as `--max-videos` does for a YouTube channel?
+- **Answer:** not before this change. That URL matched neither the Kick live check nor the Kick VOD check, so it went down the YouTube path to yt-dlp, which has no Kick channel-list extractor; `--max-videos` was also refused for every Kick URL. The pieces were already in `kick_vod_downloader.py`: the channel's video list that the 2.7.1 fix reads. How to use the new feature: [README → Kick channel: newest VODs](../../youtube-downloader-app/README.md#kick-channel-newest-vods). Code changes: the 2.9.0 entry in the [CHANGELOG](../../youtube-downloader-app/CHANGELOG.md).
+- **Decisions:**
+  - N is any number from 1 up; leaving `--max-videos` out downloads the whole list. (A "3" in the first plan was only an example, which the user questioned.)
+  - A stream that is live now is always skipped, at the user's request, and isn't counted towards N.
+  - Each VOD goes through the same code as a single VOD URL (moved into `download_vod()`), so output and options are identical.
+  - `--archive` uses `kick <id>` lines and records a VOD only after it finishes, so an interrupted or failed one is retried. A failed VOD doesn't stop the run.
+  - The list is sorted newest first in the code rather than trusting the order Kick sends.
+- **Found while building (read-only call to one test channel's list):** the response has no pages (only `data` and `message`), and about 25 entries going back about 30 days. While the channel was live, the current stream was the first entry, with `is_live: true` and `duration: 0`. Several VODs were close to 24 hours long, so chat for one VOD can take well over an hour; the chat download now prints its minimum time first. Some titles contain line breaks, so titles are printed on one line.
+- **How it was checked:**
+  - `--help` shows the new text. Eight wrong uses each stopped with a usage error: a channel URL with `--comments`, `--sabr`, `--cookies`, `--metadata-only`, a comment limit, or both `--video-only` and `--chat-only`; and `--max-videos` / `--archive` with a single VOD or live URL.
+  - `download_channel()` with a made-up list and a stand-in for the download: the live entry dropped, newest first, an archived VOD skipped, a `youtube` line with the same ID not counted, a failed VOD reported, not archived and named in the final error.
+  - The test channel's real list with the download replaced by a stand-in: 25 entries, the live one left out, 24 listed newest first, and "only 24 VODs available" for `--max-videos 100`.
+  - A single VOD URL, through `kick_vod_downloader.py` and through `main.py`, still finds the VOD and passes the options on (download replaced by a stand-in).
+  - Pylance: no problems in either `.py` file.
+- **Left open:** no real video or chat was downloaded through the new channel path. The download itself is the unchanged single-VOD code, but an end-to-end run (for example `--max-videos 1 --video-only` on a short VOD) is still to do.
+
+### Files changed
+
+- `youtube-downloader-app/src/main.py`, `youtube-downloader-app/src/kick_vod_downloader.py`
+- `youtube-downloader-app/README.md`, `youtube-downloader-app/CHANGELOG.md`, `youtube-downloader-app/CLAUDE.md`
+- `CLAUDE.md`, `_doc/README.md`
+
+### In plain English
+
+Before, the downloader could fetch one Kick broadcast at a time, from its own link. Now it can be given a channel's page of past broadcasts and a number, and it fetches that many of the most recent ones, each into its own folder, leaving out a broadcast that is still going on. An optional checklist file remembers what has been done, so running the same command later only fetches broadcasts that are new since then.

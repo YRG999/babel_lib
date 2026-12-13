@@ -48,6 +48,14 @@ def parse_vod_url(url: str) -> tuple[str, str]:
     return m.group(1), m.group(2)
 
 
+def parse_channel_url(url: str) -> str:
+    """Return the channel name from a channel's video page, kick.com/<username>/videos."""
+    m = re.match(r"https?://(?:www\.)?kick\.com/([^/?#]+)/videos/?$", url)
+    if not m:
+        raise click.BadParameter(f"Not a Kick channel video page (kick.com/<username>/videos): {url}")
+    return m.group(1)
+
+
 def fetch_with_retry(url: str, params: dict | None = None) -> dict:
     for attempt in range(MAX_RETRIES):
         try:
@@ -106,12 +114,40 @@ def legacy_start_time(slug: str, legacy_id: str) -> datetime:
     )
 
 
+def fetch_vod_list(channel_id: int) -> list[dict]:
+    """Return the channel's video list as Kick sends it (about the last 30 days).
+
+    Kick returns the whole list in one response; it has no pages. While the
+    channel is live, the current stream is in the list too, with is_live true.
+    """
+    listing = fetch_with_retry(KICK_CHANNEL_VODS_API.format(channel_id=channel_id))
+    items = listing.get("data") if isinstance(listing, dict) else None
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
+
+
+def list_vods(channel_id: int) -> list[dict]:
+    """Return the channel's finished VODs, newest first.
+
+    The live stream, if any, is left out: it has no finished VOD yet. The list
+    is sorted here rather than trusting the order Kick happens to send.
+    """
+    vods = []
+    for item in fetch_vod_list(channel_id):
+        if item.get("is_live") or not item.get("id") or not item.get("start_time"):
+            continue
+        try:
+            started = parse_kick_datetime(item["start_time"])
+        except click.ClickException:
+            continue
+        vods.append((started, item))
+    vods.sort(key=lambda pair: pair[0], reverse=True)
+    return [item for _, item in vods]
+
+
 def find_vod(channel_id: int, vod_id: str | None = None,
              start_dt: datetime | None = None) -> dict:
     """Return the VOD's entry from the channel's video list, by ID or by start time."""
-    listing = fetch_with_retry(KICK_CHANNEL_VODS_API.format(channel_id=channel_id))
-    items = listing.get("data") if isinstance(listing, dict) else None
-    for item in items if isinstance(items, list) else []:
+    for item in fetch_vod_list(channel_id):
         if vod_id and item.get("id") == vod_id:
             return item
         if start_dt and item.get("start_time"):
@@ -190,6 +226,9 @@ def download_chat(channel_id: int, start_dt: datetime, duration_secs: int,
 
     click.echo(f"Fetching chat: {start_dt.isoformat()} → {end_dt.isoformat()}")
     click.echo(f"  ~{total_windows} windows ({CHAT_WINDOW_SECS}s each, {chat_delay_ms}ms delay)")
+    # The delay alone sets a floor; each request's own time comes on top.
+    min_minutes = total_windows * chat_delay_ms / 1000 / 60
+    click.echo(f"  Takes at least ~{min_minutes:.0f} min (the delay alone; request time adds more).")
 
     window_num = 0
     while current < end_dt:
@@ -292,6 +331,81 @@ def main(url, video_only, chat_only, chat_delay):
         meta = find_vod(channel_id, start_dt=legacy_start_time(slug, vod_id))
         click.echo(f"  New-style ID: {meta.get('id')}")
 
+    download_vod(meta, slug, channel_id, video_only, chat_only, chat_delay)
+
+
+def download_channel(slug: str, max_videos: int | None, archive: str | None,
+                     video_only: bool, chat_only: bool, chat_delay: int) -> None:
+    """Download the newest finished VODs of a channel, each into its own kick_outputN/.
+
+    max_videos None means every VOD Kick still lists (about the last 30 days).
+    archive is a file of "kick <id>" lines: VODs listed in it are skipped, and
+    each VOD is added once it has downloaded without error, so a later run picks
+    up where this one stopped.
+    """
+    if video_only and chat_only:
+        raise click.UsageError("--video-only and --chat-only are mutually exclusive.")
+    chat_delay = max(100, chat_delay)
+
+    click.echo(f"Fetching the video list of Kick channel {slug!r}...")
+    channel_id = fetch_channel_id(slug)
+    vods = list_vods(channel_id)
+    click.echo(f"  {len(vods)} finished VODs listed (Kick keeps about 30 days; "
+               "a stream that is live now is left out).")
+
+    done: set[str] = set()
+    if archive and os.path.exists(archive):
+        with open(archive, encoding="utf-8") as f:
+            done = {line.split()[1] for line in f
+                    if len(line.split()) == 2 and line.split()[0] == "kick"}
+    if done:
+        skipped = [v for v in vods if v["id"] in done]
+        vods = [v for v in vods if v["id"] not in done]
+        click.echo(f"  {len(skipped)} already in the archive, skipped.")
+
+    if max_videos is not None:
+        if len(vods) < max_videos:
+            click.echo(f"  Asked for {max_videos}; only {len(vods)} VODs available.")
+        vods = vods[:max_videos]
+    if not vods:
+        click.echo("Nothing to download.")
+        return
+
+    def label(vod: dict) -> str:
+        # Kick titles can contain line breaks; keep each VOD on one line.
+        return " ".join((vod.get("title") or vod["id"]).split())
+
+    click.echo(f"\nDownloading {len(vods)} VOD(s), newest first:")
+    for i, vod in enumerate(vods, 1):
+        click.echo(f"  {i}. {vod.get('start_time')}  {label(vod)}")
+    if max_videos is None and not video_only:
+        click.echo("Note: chat for many VODs can take hours. Use --max-videos to limit the run.")
+
+    failed = []
+    for i, vod in enumerate(vods, 1):
+        click.echo(f"\n=== VOD {i} of {len(vods)}: {label(vod)} ===")
+        try:
+            download_vod(vod, slug, channel_id, video_only, chat_only, chat_delay)
+        except click.ClickException as e:
+            click.echo(f"Error: {e.format_message()} — moving on to the next VOD.", err=True)
+            failed.append(vod)
+            continue
+        if archive:
+            with open(archive, "a", encoding="utf-8") as f:
+                f.write(f"kick {vod['id']}\n")
+
+    click.echo(f"\nDone: {len(vods) - len(failed)} of {len(vods)} VOD(s) downloaded.")
+    if failed:
+        raise click.ClickException(
+            f"{len(failed)} VOD(s) failed: "
+            + ", ".join(label(v) for v in failed)
+        )
+
+
+def download_vod(meta: dict, slug: str, channel_id: int, video_only: bool,
+                 chat_only: bool, chat_delay: int) -> None:
+    """Download one VOD (video and/or chat) from its video-list entry into a new kick_outputN/."""
+    vod_id = meta.get("id")
     if meta.get("is_live"):
         raise click.ClickException(
             "This stream is still live, so there is no finished VOD yet. Wait until "
@@ -301,13 +415,13 @@ def main(url, video_only, chat_only, chat_delay):
     channel = meta.get("channel") or {}
     channel_username = channel.get("slug") or channel.get("username") or slug
     channel_id = channel.get("id") or channel_id
-    title = meta.get("title") or meta.get("id") or vod_id
+    title = meta.get("title") or vod_id
     start_time_str = meta.get("start_time", "")
     duration_raw = meta.get("duration") or 0
 
     # yt-dlp's kick:vod extractor reads new-style IDs only. Build the page URL from
     # the list's ID, so an old-style URL is downloaded through its new ID.
-    video_url = KICK_VOD_PAGE.format(slug=channel_username, vod_id=meta.get("id") or vod_id)
+    video_url = KICK_VOD_PAGE.format(slug=channel_username, vod_id=vod_id)
     click.echo(f"  Video source: {video_url} (yt-dlp kick:vod extractor)")
 
     click.echo(f"  Title:    {title}")

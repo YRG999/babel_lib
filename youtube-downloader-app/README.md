@@ -12,6 +12,7 @@ A CLI tool for downloading YouTube videos, metadata, and transcripts using yt-dl
 - `--transcript-only`: download and convert subtitles only.
 - `--comments-only`: download comments only, extracted straight to CSV.
 - Limit comments to a number, and fetch the top or the newest first (`--max-comments`, `--comment-sort`).
+- Kick: live streams, single VODs with full chat, and a channel's N newest VODs (`--max-videos`).
 - Optional Firefox cookie support for authenticated downloads.
 - FFmpeg availability warning when merging streams.
 - All output saved to a timestamped `outputN/` folder.
@@ -100,13 +101,13 @@ python src/main.py [OPTIONS] "URL"
 | `--metadata-only` | Skip video; fetch subtitles, live chat, description, info JSON, and convert |
 | `--transcript-only` | Download subtitles only and convert to deduplicated text |
 | `--comments-only` | Download comments only (no video/subtitles/live chat); extract to CSV (info JSON kept) |
-| `--video-only` | (Kick VOD only) Download video only, skip chat |
-| `--chat-only` | (Kick VOD only) Download chat only, skip video |
-| `--chat-delay N` | (Kick VOD only) Milliseconds between chat API requests (default: 300, min: 100) |
+| `--video-only` | (Kick VOD or channel) Download video only, skip chat |
+| `--chat-only` | (Kick VOD or channel) Download chat only, skip video |
+| `--chat-delay N` | (Kick VOD or channel) Milliseconds between chat API requests (default: 300, min: 100) |
 | `--sabr` | (YouTube full-download or `--comments-only` mode) **Not needed since yt-dlp 2026.08.19, kept as a fallback.** Download via the SABR dev build of yt-dlp in `venv-sabr` — only if a regular download 403s or dies after a few hundred KB again. Slower (YouTube paces delivery) and briefly opens a minimized Chrome window. Status and setup: see [SABR downloads](#sabr-downloads---sabr) |
 | `--sabr-comments-only` | Shorthand for `--sabr --comments-only`: fetch comments only via `venv-sabr` (same fallback status as `--sabr`) |
-| `--max-videos N` | (YouTube channel/playlist URLs) Only process the first N entries — for a channel tab, the N newest. See [Limiting and resuming a channel download](#limiting-and-resuming-a-channel-download) |
-| `--archive FILE` | (YouTube) yt-dlp download archive: skip videos already recorded in `FILE` and record new ones, so a channel download can be resumed. Use a separate file per mode. See [Limiting and resuming a channel download](#limiting-and-resuming-a-channel-download) |
+| `--max-videos N` | (YouTube channel/playlist URLs, Kick channel `/videos` page) Only process the first N entries — for a channel, the N newest. See [Limiting and resuming a channel download](#limiting-and-resuming-a-channel-download) and [Kick channel: newest VODs](#kick-channel-newest-vods) |
+| `--archive FILE` | (YouTube, Kick channel) Download archive: skip videos already recorded in `FILE` and record new ones, so a channel download can be resumed. Use a separate file per mode. See [Limiting and resuming a channel download](#limiting-and-resuming-a-channel-download) and [Kick channel: newest VODs](#kick-channel-newest-vods) |
 | `--max-comments N` | (With `--comments` / `--comments-only`) Fetch at most N comments in total, replies included. See [Limiting comments](#limiting-comments) |
 | `--max-comment-parents N` | (With `--comments` / `--comments-only`) At most N top-level comments |
 | `--max-comment-replies N` | (With `--comments` / `--comments-only`) At most N replies in total; `0` fetches no replies |
@@ -181,6 +182,12 @@ Download a Kick VOD video only (skip chat):
 
 ```zsh
 python src/main.py --video-only "https://kick.com/username/videos/UUID"
+```
+
+Download a Kick channel's 5 newest finished VODs (a live stream is skipped; see [Kick channel: newest VODs](#kick-channel-newest-vods)):
+
+```zsh
+python src/main.py --max-videos 5 "https://kick.com/username/videos"
 ```
 
 ## Limiting comments
@@ -321,7 +328,7 @@ Notes:
 - **Use a tab URL with `--max-videos`.** The limit applies at every level of the list, and a bare channel URL is a list of tabs: `--max-videos 1` gets only the first tab's newest video, while `--max-videos 3` gets up to 3 videos from each of up to 3 tabs.
 - **Use a separate archive file per mode.** `--metadata-only`, `--transcript-only` and `--comments-only` also record the videos they process, so sharing an archive with a full download would make that full download skip those videos.
 - **A rerun with nothing new** prints `No new video saved in outputN` (the folder holds only the channel's own `.info.json` and `.description`). That's expected when every video is already in the archive.
-- Both options also work with `--sabr` and `--sabr-comments-only`. They are YouTube-only: a Kick URL is rejected.
+- Both options also work with `--sabr` and `--sabr-comments-only`. For Kick, they work only with a channel's `/videos` page: see [Kick channel: newest VODs](#kick-channel-newest-vods). A single Kick VOD or live stream URL is rejected.
 
 ### Channel download support by feature
 
@@ -432,6 +439,30 @@ Output is written to a new `kick_outputN/` folder:
 | `<title>.mp4` | Downloaded video (unless `--chat-only`) |
 
 The `vod_offset` column is formatted as `H:MM:SS` and gives the playback position in the downloaded video where each message appears — computed as `message_timestamp − vod_start_time`. Chat messages include emotes as `[emote:ID:name]` tokens. The `duration` field unit (seconds vs. milliseconds) is auto-detected. Increase `--chat-delay` if you encounter `429` rate-limit responses.
+
+### Kick channel: newest VODs
+
+Pass a channel's video page, `kick.com/<username>/videos`, to download its newest VODs. Each VOD is downloaded exactly as in [VOD replays](#vod-replays), into its own `kick_outputN/` folder, with the same `--video-only`, `--chat-only` and `--chat-delay` options.
+
+```zsh
+# The 5 newest finished VODs, video + chat
+python src/main.py --max-videos 5 "https://kick.com/username/videos"
+
+# Chat only for the 3 newest; a later run with the same archive only fetches new VODs
+python src/main.py --max-videos 3 --chat-only --archive kick_chat_archive.txt "https://kick.com/username/videos"
+```
+
+- **`--max-videos N`** takes any number: the N newest VODs. Without it, every VOD Kick still lists is downloaded. If N is larger than the list, the run says how many there are and downloads them all.
+- **A stream that is live now is skipped.** It has no finished VOD yet, so it isn't counted: `--max-videos 5` means 5 finished VODs. To record the live stream, see [Live streams](#live-streams--mainpy).
+- **About 30 days only.** Kick's channel list holds roughly the last 30 days of VODs, in one response, so older VODs can't be reached this way.
+- **Chat takes time.** Chat is fetched in 5-second windows with a pause between requests, so a 12-hour VOD takes 35+ minutes and a 24-hour one well over an hour. Each VOD prints its minimum time before chat starts. Use `--video-only` to skip chat.
+- **`--archive FILE`** records each VOD once it has downloaded without error, as a `kick <VOD ID>` line. VODs already in the file are skipped. A VOD that failed, or was interrupted with Ctrl-C, isn't recorded, so the next run tries it again. Use a separate archive file for full, `--video-only` and `--chat-only` runs.
+- **One failed VOD doesn't stop the run.** The error is printed and the next VOD starts; the run ends with an error that lists the failed VODs.
+- The YouTube-only options (`--cookies`, `--comments`, `--comments-only`, `--metadata-only`, `--transcript-only`, `--sabr` and the comment limits) are rejected for a Kick channel.
+
+#### In plain English (Kick channel)
+
+Kick keeps a list of each channel's past broadcasts for about a month. Giving the program a channel's video page tells it to read that list, take the most recent N finished broadcasts and download each one, video and chat, as if you had pasted each link yourself. A broadcast that is still going on is left out, the way a TV recorder can't hand you tonight's show before it has finished. The archive file works like a checklist: each finished download is ticked off, and the next run only does what isn't ticked yet.
 
 ### Analysing Kick chat
 

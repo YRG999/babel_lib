@@ -71,6 +71,10 @@ def _is_kick_vod_url(url: str) -> bool:
     """Return True if url looks like a Kick VOD (contains /videos/UUID)."""
     return bool(re.search(r"kick\.com/[^/?#]+/videos/[0-9a-f-]{36}", url, re.IGNORECASE))
 
+def _is_kick_channel_videos_url(url: str) -> bool:
+    """Return True if url is a Kick channel's video page, kick.com/username/videos."""
+    return bool(re.match(r"https?://(?:www\.)?kick\.com/[^/?#]+/videos/?$", url))
+
 def _try_ytdlp(url: str, out_pattern: str) -> bool:
     """Run yt-dlp as a subprocess. Returns True if it exits cleanly."""
     result = subprocess.run(["yt-dlp", "-o", out_pattern, "--", url])
@@ -217,11 +221,11 @@ def _fallback_kick_live(url: str, out: str) -> bool:
               help='Download comments only (no video, subtitles, or live chat) '
                    'and extract to CSV. The info JSON is kept.')
 @click.option('--video-only', is_flag=True, default=False,
-              help='(Kick VOD only) Download video only, skip chat.')
+              help='(Kick VOD or channel) Download video only, skip chat.')
 @click.option('--chat-only', is_flag=True, default=False,
-              help='(Kick VOD only) Download chat only, skip video.')
+              help='(Kick VOD or channel) Download chat only, skip video.')
 @click.option('--chat-delay', default=300, show_default=True,
-              help='(Kick VOD only) Delay between chat API requests in milliseconds (min 100).')
+              help='(Kick VOD or channel) Delay between chat API requests in milliseconds (min 100).')
 @click.option('--sabr', is_flag=True, default=False,
               help='(YouTube full-download or --comments-only mode) Download via the SABR '
                    'dev build of yt-dlp in venv-sabr. Works around YouTube limiting regular '
@@ -231,13 +235,15 @@ def _fallback_kick_live(url: str, out: str) -> bool:
               help='Shorthand for --sabr --comments-only: fetch only comments via the '
                    'SABR dev build in venv-sabr.')
 @click.option('--max-videos', type=click.IntRange(min=1), default=None,
-              help='(YouTube channel/playlist URLs) Only process the first N entries '
-                   '(for a channel tab, the N newest).')
+              help='(YouTube channel/playlist, Kick channel /videos page) Only process '
+                   'the first N entries (for a channel, the N newest). A Kick stream '
+                   'that is live now is never counted.')
 @click.option('--archive', type=click.Path(dir_okay=False), default=None,
-              help='(YouTube) yt-dlp download archive file: skip videos already recorded '
-                   'in it and record new ones, so a channel download can be resumed. '
-                   'Use a separate file per mode (full / --metadata-only / '
-                   '--transcript-only / --comments-only).')
+              help='(YouTube, Kick channel) Download archive file: skip videos already '
+                   'recorded in it and record new ones, so a channel download can be '
+                   'resumed. Use a separate file per mode (YouTube: full / '
+                   '--metadata-only / --transcript-only / --comments-only; Kick: full / '
+                   '--video-only / --chat-only).')
 @click.option('--max-comments', type=click.IntRange(min=0), default=None,
               help='(With --comments / --comments-only) Fetch at most N comments in total, '
                    'replies included. The five --max-* comment options are the fields of '
@@ -267,6 +273,11 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
     For Kick VODs, downloads video and full chat history:
 
         python src/main.py "https://kick.com/username/videos/UUID"
+
+    For a Kick channel's video page, downloads the N newest finished VODs
+    (a stream that is live now is skipped), each into its own kick_outputN/:
+
+        python src/main.py --max-videos 5 "https://kick.com/username/videos"
 
     For Kick live streams, yt-dlp is tried first. If it fails, the download
     automatically falls back to kick_live_downloader (Playwright + ffmpeg):
@@ -302,15 +313,26 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
         raise click.UsageError(
             "--sabr only applies to the full download mode and --comments-only."
         )
-    if sabr and (_is_kick_vod_url(url) or _is_kick_live_url(url)):
+    is_kick = (_is_kick_vod_url(url) or _is_kick_live_url(url)
+               or _is_kick_channel_videos_url(url))
+    if sabr and is_kick:
         raise click.UsageError("--sabr is YouTube-only.")
     if (max_videos or archive) and (_is_kick_vod_url(url) or _is_kick_live_url(url)):
-        raise click.UsageError("--max-videos and --archive are YouTube-only.")
+        raise click.UsageError(
+            "--max-videos and --archive work for YouTube and for a Kick channel's "
+            "video page (kick.com/<username>/videos), not a single Kick VOD or live stream."
+        )
+    if _is_kick_channel_videos_url(url) and (
+            cookies or comments or comments_only or metadata_only or transcript_only):
+        raise click.UsageError(
+            "--cookies, --comments, --comments-only, --metadata-only and --transcript-only "
+            "are YouTube-only. For a Kick channel, use --video-only or --chat-only."
+        )
     comment_args = _comment_extractor_args(
         max_comments, max_comment_parents, max_comment_replies,
         max_replies_per_thread, max_comment_depth, comment_sort,
     )
-    if comment_args and (_is_kick_vod_url(url) or _is_kick_live_url(url)):
+    if comment_args and is_kick:
         raise click.UsageError("The comment limit and sort options are YouTube-only.")
     if comment_args and not (comments or comments_only):
         raise click.UsageError(
@@ -324,6 +346,13 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
         # Resolve now: the download runs after chdir into a new outputN/
         # folder, where a relative path would start a fresh archive each run.
         archive = os.path.abspath(archive)
+
+    if _is_kick_channel_videos_url(url):
+        click.echo(f"Detected Kick channel video page: {url}")
+        from kick_vod_downloader import download_channel, parse_channel_url
+        download_channel(parse_channel_url(url), max_videos, archive,
+                         video_only, chat_only, chat_delay)
+        return
 
     if _is_kick_vod_url(url):
         click.echo(f"Detected Kick VOD URL: {url}")
