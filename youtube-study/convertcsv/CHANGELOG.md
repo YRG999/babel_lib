@@ -5,6 +5,24 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.5.0] - 2026-12-14
+
+### Added
+
+- `rank` column for the `#1` / `#2` / `#3` badge YouTube shows under some usernames.
+- `event` column for gifts: the gift name for `@user sent <gift>`, `gift` for sent gift memberships, `received` for a received gift membership.
+- Support for a paste with no timestamps: each username line starts a new row.
+- A gitignored `pastes/` folder for the text files and their CSVs (see the README).
+
+### Fixed
+
+- A paste with no timestamps merged most messages into a few rows.
+- `@user sent <gift>` put the whole line in `user`.
+- The badge line was glued to the front of the message.
+- The "Welcome to live chat!" notice was added to the previous person's message.
+- The `Chat...` placeholder from the message box, copied at the end of a paste, was added to the last message.
+- A typed message that ends in "member" or is only a number was filed as a tier or a dollar amount.
+
 ## [2.4.0] - 2026-09-18
 
 ### Added

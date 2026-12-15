@@ -2,6 +2,7 @@
 
 *Troubleshooting log — add new entries here when you encounter and solve a specific problem. Include: date, problem, cause, fix, and references, plus an "In plain English" subsection explaining it without jargon. For reference tables, API links, and conceptual notes organized by topic, use [programming_reference.md](programming_reference.md).*
 
+- [convertcsv.py: a paste without timestamps merged most messages into a few rows](#convertcsvpy-a-paste-without-timestamps-merged-most-messages-into-a-few-rows)
 - [livechat.py: the last messages when a chat ends](#livechatpy-the-last-messages-when-a-chat-ends)
 - [A scan of changed files skipped a new file: git diff lists tracked files only](#a-scan-of-changed-files-skipped-a-new-file-git-diff-lists-tracked-files-only)
 - [livechat.py: quota day reset on Eastern time, not Pacific](#livechatpy-quota-day-reset-on-eastern-time-not-pacific)
@@ -28,6 +29,49 @@
 - [VS Code black screen UI](#vs-code-black-screen-ui)
 - [Update GitHub CLI passphrase & add once](#update-github-cli-passphrase--add-once)
 - [yt-dlp downloading audio-only webm](#yt-dlp-downloading-audio-only-webm)
+
+## convertcsv.py: a paste without timestamps merged most messages into a few rows
+
+- *Mon, Dec 14, 2026* (convertcsv 2.5.0)
+- **Session:** [chat-summary_2026-12-14.md](claude_summaries/chat-summary_2026-12-14.md)
+
+**Problem:** a hand-copied YouTube live chat converted to about a tenth of the rows it should have had. Each row's `message` held several people's usernames and messages run together. The first sign was a new kind of line, `@exampleuser sent Flower`, landing whole in the `user` column.
+
+**Cause:** there were four separate causes, and the gift line was the smallest.
+
+- **No timestamps in the paste.** `parse()` started a new row when it met a timestamp line. With none in the paste, a username line only started a row when a membership line ("New member") followed it. Every other username was added to the row before it as message text.
+- **The gift on the username line.** The code took the whole `@` line as the username.
+- **A badge line.** YouTube now shows `#1`, `#2` or `#3` under some usernames. It arrived as a line of its own before the message and was joined to the front of the message.
+- **A notice line.** "Welcome to live chat! …" belongs to no user and was added to the previous person's message.
+
+The paste did hold the information needed to split the rows. YouTube puts a zero-width space (U+200B, a character with no width on screen) in front of the text a person typed. Username, badge, membership and notice lines have none. In the sample, every typed line had the marker and no username line did. But `_normalize()` removed zero-width characters from every line *before* the parser decided what kind of line it was, so the marker was gone by the time it was needed.
+
+**Fix (2.5.0):**
+
+- `parse()` keeps the raw line next to the cleaned one. `_is_typed()` reads the raw line to see whether it starts with the marker. The cleaned line is still what goes into the CSV.
+- The script checks once whether the paste has any timestamp. If it has none, every `@` line that is not typed starts a new row. If it has timestamps, rows start on the timestamp as they did before.
+- In both formats a typed line is always message text, including one that begins with an `@mention`, ends in "member" or is only a number. Before, the last two were filed as a membership tier and a dollar amount.
+- A username line is split at its first space: the handle goes to `user`, and the remaining text is checked for a gift.
+- New columns `rank` and `event`. What goes in each is in the [convertcsv README → CSV columns](../youtube-study/convertcsv/README.md#csv-columns).
+- The notice line is skipped. So is `Chat...`, the placeholder of the message box, which is copied at the end of a paste.
+
+**How it was checked:**
+
+- The paste without timestamps gave one row per username line, with no username containing a space, and the counts of badges, gifts and membership lines matched counts taken from the paste with `grep`.
+- The old script was loaded from Git (`git show HEAD:<path>`) and run beside the new one. On a made-up timestamped paste, the rows were the same apart from the two new, empty columns.
+- A real paste with timestamps was added during the session. It carried the same marker: every typed line had it and no username line did. Old and new scripts gave the same number of rows, and the rows that differed were only the ones with a badge or the `Chat...` line.
+
+**Left open:** a paste from before YouTube added the marker has not been seen. Its lines would all count as "not typed", and the script then falls back to its earlier rules.
+
+**The general lesson:** clean a value after deciding what it is, not before. Cleaning removes detail, and the detail may be the only thing that tells two kinds of line apart.
+
+### In plain English
+
+Picture a stack of letters where the sender's name is always written in blue ink and the letter itself in black. A helper is asked to type them up, one sender per row. The old instructions said "start a new row each time you see a date stamp". That worked until a stack arrived with no date stamps, and the helper typed nearly everything into a handful of very long rows.
+
+The ink colour would have solved it: blue means "a new sender starts here". But the helper had been photocopying every page in black and white first, to tidy it up, and only then reading it. The copies looked cleaner and had lost the one clue that mattered.
+
+The fix is to look at the original page to decide what a line is, and use the tidy copy only for what gets typed up. The new kinds of line (a gift, a `#1` badge, a house notice) then each get their own place and stop being mixed into someone's message.
 
 ## livechat.py: the last messages when a chat ends
 

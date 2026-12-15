@@ -14,6 +14,23 @@ from extract_comments import extract_comments_to_csv
 from vtt_to_text import vtt_to_text
 from livechat_to_csv import livechat_json_to_csv
 
+# Download archive files given by name only (--archive channel_archive.txt) are kept here,
+# next to this script. The folder is gitignored: the files list video IDs.
+ARCHIVE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "archive")
+
+
+def _resolve_archive_path(archive: str) -> str:
+    """Return the absolute path of the --archive file.
+
+    A bare file name goes in ARCHIVE_DIR (created if missing), whatever folder
+    the command is run from. A path that names a folder is used as given.
+    """
+    if os.path.dirname(archive):
+        return os.path.abspath(archive)
+    os.makedirs(ARCHIVE_DIR, exist_ok=True)
+    return os.path.join(ARCHIVE_DIR, archive)
+
+
 def get_new_output_folder(base_name="output"):
     """Find a new output folder name like output1, output2, ..."""
     i = 1
@@ -238,7 +255,8 @@ def _fallback_kick_live(url: str, out: str) -> bool:
                    'recorded in it and record new ones, so a channel download can be '
                    'resumed. Use a separate file per mode (YouTube: full / '
                    '--metadata-only / --transcript-only / --comments-only; Kick: full / '
-                   '--video-only / --chat-only).')
+                   '--video-only / --chat-only). A file name alone is kept in '
+                   'src/archive/; a path with a folder is used as given.')
 @click.option('--max-comments', type=click.IntRange(min=0), default=None,
               help='(With --comments / --comments-only) Fetch at most N comments in total, '
                    'replies included. The five --max-* comment options are the fields of '
@@ -341,7 +359,17 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
     if archive:
         # Resolve now: the download runs after chdir into a new outputN/
         # folder, where a relative path would start a fresh archive each run.
-        archive = os.path.abspath(archive)
+        given = archive
+        archive = _resolve_archive_path(given)
+        click.echo(f"Download archive: {archive}")
+        if not os.path.dirname(given) and os.path.isfile(given) and not os.path.exists(archive):
+            # An archive made before 2.11.0 sits in the folder the command was
+            # run from. It is no longer read, so say so before re-downloading.
+            click.echo(
+                f"Warning: {given} exists in the current folder but is not used. "
+                f"Archives named without a folder are kept in {ARCHIVE_DIR}. "
+                f"Move it there to keep its history, or pass it as ./{given}."
+            )
 
     if _is_kick_channel_videos_url(url):
         click.echo(f"Detected Kick channel video page: {url}")

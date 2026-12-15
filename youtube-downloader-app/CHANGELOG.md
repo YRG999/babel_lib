@@ -5,6 +5,18 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [2.11.0] - 2026-12-14
+
+### Changed
+
+- `--archive` with a file name alone (`--archive channel_archive.txt`) now keeps the file in `src/archive/`, whatever folder the command is run from. The folder is created when needed and is gitignored. Before, the file was created in the folder the command was run from, where Git did not ignore it.
+- A path that names a folder (`--archive ./channel_archive.txt`, `--archive ~/lists/channel_archive.txt`) is used as given, as before.
+- Every `--archive` run prints the full path of the archive file it uses.
+
+### Added
+
+- A warning when a file with the given name exists in the current folder but not in `src/archive/`: an archive made by an earlier version is no longer read until it is moved.
+
 ## [2.10.0] - 2026-12-12
 
 ### Removed

@@ -15,8 +15,10 @@ venv-sabr/
 videos/
 youtube-downloader-app/kick_output*/
 youtube-downloader-app/output*/
+youtube-downloader-app/src/archive/
 youtube-downloader-app/src/kick_output*/
 youtube-downloader-app/src/output*/
+youtube-study/convertcsv/pastes/
 ytdownload/.youtube_quota.json
 ytdownload/captions_*
 ytdownload/chat_log_*

@@ -315,7 +315,7 @@ All videos go into one `outputN/` folder, and a failed video (members-only, age-
 Without options, every run downloads the whole channel again into a new `outputN/` folder. Two options change that:
 
 - **`--max-videos N`** processes only the first N entries of the list — for a channel tab, the N newest videos.
-- **`--archive FILE`** keeps a yt-dlp download archive (one `youtube <video ID>` line per video). Videos already in the file are skipped and newly downloaded ones are added, so an interrupted run picks up where it stopped. A video that failed to download isn't recorded, so the next run retries it. A relative path is resolved against the folder you run the command from, not the new `outputN/`.
+- **`--archive FILE`** keeps a yt-dlp download archive (one `youtube <video ID>` line per video). Videos already in the file are skipped and newly downloaded ones are added, so an interrupted run picks up where it stopped. A video that failed to download isn't recorded, so the next run retries it. Where the file is kept: [Where archive files are kept](#where-archive-files-are-kept).
 
 ```zsh
 # The 10 newest videos; a later run with the same archive only fetches new uploads
@@ -328,6 +328,19 @@ Notes:
 - **Use a separate archive file per mode.** `--metadata-only`, `--transcript-only` and `--comments-only` also record the videos they process, so sharing an archive with a full download would make that full download skip those videos.
 - **A rerun with nothing new** prints `No new video saved in outputN` (the folder holds only the channel's own `.info.json` and `.description`). That's expected when every video is already in the archive.
 - Both options also work with `--sabr` and `--sabr-comments-only`. For Kick, they work only with a channel's `/videos` page: see [Kick channel: newest VODs](#kick-channel-newest-vods). A single Kick VOD or live stream URL is rejected.
+
+#### Where archive files are kept
+
+This applies to YouTube and Kick archives alike.
+
+| What you pass | File used |
+| --- | --- |
+| A file name alone: `--archive channel_archive.txt` | `src/archive/channel_archive.txt`, whatever folder you run the command from |
+| A path with a folder: `--archive ./channel_archive.txt` or `--archive ~/lists/channel_archive.txt` | That path, as given (a relative one starts at the folder you run the command from) |
+
+- `src/archive/` is created the first time it is needed. Git ignores it, because an archive lists the IDs of the videos you downloaded.
+- Each run prints `Download archive: <full path>`, so you can see which file is in use.
+- **An archive made before version 2.11.0** is in the folder you ran the command from. Move it into `src/archive/` to keep its history. Until then, a run that names it prints a warning and starts a new, empty archive, so it would download everything again.
 
 ### Channel download support by feature
 
@@ -455,7 +468,7 @@ python src/main.py --max-videos 3 --chat-only --archive kick_chat_archive.txt "h
 - **A stream that is live now is skipped.** It has no finished VOD yet, so it isn't counted: `--max-videos 5` means 5 finished VODs. To record the live stream, see [Live streams](#live-streams--mainpy).
 - **About 30 days only.** Kick's channel list holds roughly the last 30 days of VODs, in one response, so older VODs can't be reached this way.
 - **Chat takes time.** Chat is fetched in 5-second windows with a pause between requests, so a 12-hour VOD takes 35+ minutes and a 24-hour one well over an hour. Each VOD prints its minimum time before chat starts. Use `--video-only` to skip chat.
-- **`--archive FILE`** records each VOD once it has downloaded without error, as a `kick <VOD ID>` line. VODs already in the file are skipped. A VOD that failed, or was interrupted with Ctrl-C, isn't recorded, so the next run tries it again. Use a separate archive file for full, `--video-only` and `--chat-only` runs.
+- **`--archive FILE`** records each VOD once it has downloaded without error, as a `kick <VOD ID>` line. VODs already in the file are skipped. A VOD that failed, or was interrupted with Ctrl-C, isn't recorded, so the next run tries it again. Use a separate archive file for full, `--video-only` and `--chat-only` runs. A file name alone is kept in `src/archive/`: see [Where archive files are kept](#where-archive-files-are-kept).
 - **One failed VOD doesn't stop the run.** The error is printed and the next VOD starts; the run ends with an error that lists the failed VODs.
 - The YouTube-only options (`--cookies`, `--comments`, `--comments-only`, `--metadata-only`, `--transcript-only`, `--sabr` and the comment limits) are rejected for a Kick channel.
 
