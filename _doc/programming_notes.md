@@ -2,6 +2,7 @@
 
 *Troubleshooting log — add new entries here when you encounter and solve a specific problem. Include: date, problem, cause, fix, and references, plus an "In plain English" subsection explaining it without jargon. For reference tables, API links, and conceptual notes organized by topic, use [programming_reference.md](programming_reference.md).*
 
+- [captions.py: the capture never stopped after the stream ended](#captionspy-the-capture-never-stopped-after-the-stream-ended)
 - [captions.py: caption lines written several times](#captionspy-caption-lines-written-several-times)
 - [convertcsv.py: a paste without timestamps merged most messages into a few rows](#convertcsvpy-a-paste-without-timestamps-merged-most-messages-into-a-few-rows)
 - [livechat.py: the last messages when a chat ends](#livechatpy-the-last-messages-when-a-chat-ends)
@@ -30,6 +31,64 @@
 - [VS Code black screen UI](#vs-code-black-screen-ui)
 - [Update GitHub CLI passphrase & add once](#update-github-cli-passphrase--add-once)
 - [yt-dlp downloading audio-only webm](#yt-dlp-downloading-audio-only-webm)
+
+## captions.py: the capture never stopped after the stream ended
+
+- *Mon, Dec 14, 2026*
+- **Session:** [chat-summary_2026-12-14.md](claude_summaries/chat-summary_2026-12-14.md)
+
+**Problem:** a capture running `ytdownload/captions.py` 1.4.0 went on after its stream had ended. The terminal printed the same two lines again and again until Ctrl+C:
+
+```txt
+Audio queue timeout, checking stream...
+Audio capture timeout, continuing...
+```
+
+**Cause:** three things in the 1.4.0 code combined.
+
+- **ffmpeg waits on a stream that has gone quiet.** A live stream is a playlist of short audio pieces. When a stream ends without an end marker in the playlist, ffmpeg keeps reloading the playlist to look for new pieces, up to 1,000 times by default (`-m3u8_hold_counters`). It does not exit.
+- **The script's time limit skipped its own safety counter.** The script gave each ffmpeg 40 seconds. When that ran out, this code ran:
+
+  ```python
+  except subprocess.TimeoutExpired:
+      logging.warning("Audio capture timeout, continuing...")
+      consecutive_failures += 1
+      continue          # back to the top of the loop
+  ```
+
+  The counter went up, but the line that reads it (`if consecutive_failures >= max_failures: break`) sits further down the loop, and `continue` jumps over it. So the count was never looked at on this path.
+- **The "is it still live?" check could no longer happen.** It ran after every 10 good chunks, or after a 403 error. A stream that has gone quiet produces neither.
+
+**Fix (captions 1.5.0):** the capture was rewritten for another reason ([captions.py: caption lines written several times](#captionspy-caption-lines-written-several-times)), and the new shape removes this fault:
+
+- ffmpeg is told to give up after 12 reloads without new audio (`-m3u8_hold_counters 12`), and after 30 seconds with no answer from the network (`-rw_timeout`).
+- Every time ffmpeg stops, for any reason, the code arrives at the same few lines: ask YouTube whether the stream is still live, stop if it is not, and stop after five reconnections in a row that brought no audio. No path skips them.
+
+**How it was checked:**
+
+| Test | Result |
+| --- | --- |
+| A made-up playlist with no end marker and no new pieces, with `-m3u8_hold_counters 12` | ffmpeg stopped by itself after 28 seconds |
+| The same playlist with ffmpeg's default | still running after 100 seconds |
+| A made-up playlist with an end marker | ffmpeg stopped at once |
+| `captions.py` 1.5.0 started on a real stream that had just ended | printed `Stream is no longer live, stopping`, wrote `Stream ended` as the termination reason, and exited after 14 seconds |
+| `captions.py` 1.5.0 capturing a live stream until it ended (run by the user) | the capture ended properly |
+
+The made-up playlist was built with ffmpeg from 20 seconds of test tone (`-f hls -hls_time 5`), and the `#EXT-X-ENDLIST` and `#EXT-X-PLAYLIST-TYPE` lines were then removed, which is how a live playlist that has stopped growing looks.
+
+The last row is the whole sequence in one real run. The rows before it tested its two halves apart: ffmpeg giving up, and what the script does once ffmpeg has stopped.
+
+**Still printed:** in the half minute before ffmpeg gives up, 1.5.0 can print `Audio queue timeout, checking stream...` once or twice. It is harmless there.
+
+**The general lesson:** a counter protects a loop only if every path through the loop reaches the line that reads it. When a loop has several `continue` statements, check each one against the loop's exit tests. The safer shape is one place, reached by every path, that decides whether to carry on.
+
+### In plain English (the capture that never stopped)
+
+Picture a night guard told: "if the building stays empty for five rounds in a row, lock up and go home." The guard keeps a tally. But the tally is only read at the front desk, and after an empty round the guard takes a shortcut that never passes the desk. The tally reaches fifty and nobody looks at it, so the guard walks rounds all night in an empty building.
+
+Two more things made it worse. The guard's instructions said to try each door a thousand times before deciding it was shut. And the one phone call that would have settled it ("is anyone still working tonight?") was only made after every tenth round that found people, which had stopped happening.
+
+In the new version every round ends at the front desk, whatever happened on it. The same two questions are asked there each time: is the building still in use, and how many empty rounds in a row is that?
 
 ## captions.py: caption lines written several times
 
@@ -86,7 +145,9 @@ audio = np.frombuffer(data, np.int16).astype(np.float32) / 32768.0
 
 **Result on the same stream:** 33 rows with 0 repeats in 100 seconds, and no row with a time before the row preceding it. Stopping ffmpeg partway through a run produced one "reconnecting" line and no repeated chunk.
 
-**Not tested:** a real URL expiry several hours into a capture, and a stream that ends on its own. Both go through the reconnect path that was tested by stopping ffmpeg by hand.
+**Not tested:** a real URL expiry several hours into a capture. It goes through the reconnect path that was tested by stopping ffmpeg by hand. A stream that ends on its own was tested afterwards: [captions.py: the capture never stopped after the stream ended](#captionspy-the-capture-never-stopped-after-the-stream-ended).
+
+**What the always-open ffmpeg costs in memory and CPU:** [README_captions.md → What the always-open ffmpeg costs](../ytdownload/README_captions.md#what-the-always-open-ffmpeg-costs).
 
 ### In plain English
 

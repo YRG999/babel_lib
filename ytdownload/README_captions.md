@@ -218,6 +218,26 @@ The only resources consumed are electricity and GPU time on your own machine.
 
 The only things that stop it are Ctrl+C, the stream ending naturally, or five reconnections in a row that produce no audio.
 
+### What the always-open ffmpeg costs
+
+Keeping one ffmpeg running for the whole capture is safe, and cheaper than the earlier design. It does the same job as a media player left playing the stream.
+
+| Resource | Cost | Why it doesn't grow |
+| --- | --- | --- |
+| ffmpeg's memory | about 15 MB | It holds only the piece of audio it is working on |
+| Audio waiting in the script | under 5 MB at the very most | A 10-second chunk is 0.64 MB, and the waiting line holds at most 5 chunks |
+| The pipe between them | 64 KB or less | The operating system fixes its size |
+| CPU for ffmpeg | close to 0% of one core | Decoding audio is light work |
+| The Whisper model | ~500 MB for `base` | The largest cost by far. It was the same before the change |
+
+- **Measured on 2026-12-14** with a stand-in live stream: ffmpeg stayed between 14 and 16.5 MB for three minutes. A run of several hours has not been measured. Activity Monitor shows the `ffmpeg` process if you want to watch one.
+- **If transcription falls behind,** memory still doesn't grow. The waiting line fills, the pipe fills, and ffmpeg pauses until there is room. In a test where nothing read the pipe for 40 seconds, ffmpeg sat at 15.5 MB and 0% CPU. The cost is that the captions fall further behind the live stream. That can happen with a large model on a slower Mac; a smaller model fixes it.
+- **Compared with one ffmpeg per chunk:** that design started a new program, made a new secure connection and fetched the playlist again every few seconds. One long-running ffmpeg does each of those once.
+
+#### In plain English
+
+Think of a garden hose filling buckets. The tap (ffmpeg) runs the whole time, and you carry each full bucket (10 seconds of sound) to be emptied (transcribed). The hose holds a fixed, small amount of water however long the tap is open, so leaving it on doesn't flood anything. If you fall behind and all your buckets are full, the hose has a nozzle that stops the flow until you bring an empty one back: nothing spills, you are just running late. The earlier design unscrewed the hose and screwed it back on for every bucket.
+
 ## Latency
 
 The transcription delay is approximately:

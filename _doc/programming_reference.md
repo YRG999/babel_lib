@@ -523,6 +523,68 @@ It is like moving a label onto a box that sits on a shelf spot marked with the s
 
 The folder-renaming tool therefore looks before it moves anything. If the new name is already in use, it leaves both folders alone and reports the problem.
 
+### Default values: one named constant, used everywhere
+
+Found on 2026-12-14 while adding `--model`, `--language` and `--chunk` to `ytdownload/captions.py`. A *default* is the value a program uses when the user doesn't choose one.
+
+**Before (captions 1.4.0):** each default was typed out as a plain value wherever it was needed. The language default `en` appeared in three places:
+
+```python
+def __init__(self, model_size: str = "base", language: str = "en", chunk_duration: int = 10):
+    ...
+
+language = input("Enter language code [en]: ").strip().lower() or "en"
+```
+
+**After (captions 1.5.0):** the value is written once, near the top of the file, and given a name. Every other place uses the name:
+
+```python
+DEFAULT_LANGUAGE = "en"
+
+def __init__(self, ..., language: str = DEFAULT_LANGUAGE, ...):
+    ...
+
+parser.add_argument("--language", default=DEFAULT_LANGUAGE,
+                    help="Language code of the speech (default %(default)s).")
+
+input(f"Enter language code [{args.language}]: ")
+```
+
+**What is different:**
+
+| | Plain values in several places | One named constant |
+| --- | --- | --- |
+| To change the default | Find and edit every copy | Edit one line |
+| If one copy is missed | The script disagrees with itself: the question says `[en]` but pressing Enter gives something else | Can't happen: there is one copy |
+| Reading the code | `10` could mean anything | `DEFAULT_CHUNK_SECONDS` says what it is |
+| Does the program run differently? | No | No |
+
+The last row matters: this is a change for the people who read and edit the code. The user of the script sees the same behaviour.
+
+**Is this common?** Yes, it is one of the most widely followed habits in programming.
+
+- A plain value with no explanation is called a *magic number* (or magic string), because a reader can't tell where it came from or what else depends on it. Replacing it with a named constant is the standard cure.
+- Python's style guide (PEP 8) sets the convention used here: constants are written in capital letters with underscores, at the top of the file.
+- This repo already did it elsewhere. `ytdownload/livechat.py` has `DEFAULT_EXPECTED_HOURS` and `DEFAULT_DAILY_QUOTA`.
+- It is the same idea as the repo's doc rule "one home for each fact", applied to code.
+
+**A related choice: should an option's default be the real value, or "nothing"?** `argparse` is Python's standard module for reading command-line options, and each option takes a `default`. There are two ways to set it:
+
+```python
+parser.add_argument("--language", default=DEFAULT_LANGUAGE)   # 1. the real value
+parser.add_argument("--language", default=None)               # 2. "nothing was typed"
+```
+
+- **Use the real value (1) in most cases.** The value is ready to use, and `%(default)s` in the help text prints it, so `--help` always shows the true default.
+- **`None` (2) is only for when the program must know whether the user typed the option.** `None` then acts as a marker meaning "not typed" (programmers call such a marker a *sentinel*). Example: a setting that can also come from a settings file, where a typed option should win over the file and an untyped one should not.
+- **What happened here:** the first plan for `captions.py` used `None`, to skip the question for any option that had been typed. The final design asks every question and shows the option's value in brackets, so it never needs to know whether the option was typed, and the real value is simpler.
+
+#### In plain English (default values)
+
+**Named constants.** A café serves "medium" when you don't say a size. Suppose "medium" is printed on the menu, on the till, and on a sign by the door. The day the owner changes the standard size to "large", all three must be changed, and if the sign is forgotten, customers are told one thing and served another. Now suppose the three places say "see the board" and the size is written once, on the board. One change, and nothing can disagree. `DEFAULT_LANGUAGE` is the board.
+
+**Real value or "nothing".** On an order form, the size box can come already filled in with "medium", or it can be left empty for the staff to work out later. Already filled in is simpler, and the customer can see what they'll get. An empty box is only worth it when the staff need to know whether you actually chose, for example because a regular customer's saved preference should apply only when the box was left alone.
+
 ## Shell (zsh)
 
 ### Shortening a long script path with a variable (`$KCA`)
@@ -851,7 +913,7 @@ The root `CLAUDE.md` is loaded into every Claude Code session, so it was shorten
 
 ### A check only counts if it ran
 
-An empty result from a check (grep, a linter, Pylance, a test) proves nothing unless the check covered the intended files. Six ways it has gone wrong in this repo:
+An empty result from a check (grep, a linter, Pylance, a test) proves nothing unless the check covered the intended files. Seven ways it has gone wrong in this repo:
 
 - **The command never started.** zsh aborts a command when an unquoted glob matches nothing (`no matches found`), so a scan written as `grep … --include=*.md || echo "clean"` printed "clean" without searching. The full story is in [Chat usernames in tracked files, and a PII scan that silently didn't run](#chat-usernames-in-tracked-files-and-a-pii-scan-that-silently-didnt-run-2026-10-27). Check the exit status: for grep, `0` means found, `1` none, `2` error.
 - **The files were passed as one name.** A file list stored in a zsh variable reaches grep as a single file name that doesn't exist (exit `2`), and `| xargs grep` hides that kind of error on macOS. Pass the list as `$(...)`. See [A command stored in a variable: zsh doesn't split it into words](#a-command-stored-in-a-variable-zsh-doesnt-split-it-into-words).
@@ -859,6 +921,7 @@ An empty result from a check (grep, a linter, Pylance, a test) proves nothing un
 - **The file wasn't covered.** The markdownlint extension and Pylance only analyse files that are open in the editor. The VS Code diagnostics tool returns an empty list for an unopened file. A result for a file that was really checked includes `linesInFile`. (markdownlint is no longer checked this way: see [Which checks need the file open in the editor](#which-checks-need-the-file-open-in-the-editor).)
 - **The check ran too early.** Diagnostics read between two edits can show problems that are only temporary (a link to a heading that the next edit adds), and they can't see problems a later edit introduces. Only a run after the last edit counts.
 - **The status read belonged to a different command.** After `check | tail`, the exit status is `tail`'s, which is almost always success. See [A pipeline's exit status is the last command's](#a-pipelines-exit-status-is-the-last-commands).
+- **The test was given an empty value.** On 2026-12-14 a test of "does `captions.py` stop by itself when a stream has ended?" looked up the video ID with a command and saved it in a variable. The lookup found nothing, so the script was started with no ID, failed at once, and the test printed "stopped by itself". That was the hoped-for result, for the wrong reason. Two things gave it away: the test had printed the length of the ID (`0 characters`), and the script's exit status was `1`, not `0`. Before trusting a result, print the input the test used (or its length, when the value is private) and read the exit status.
 
 A related case is a fact that was **recalled, not tested**. On 2026-12-03 the root README was given the line "needs Git 2.37 or newer" for sparse checkout. The number came from memory of Git's release notes. Nobody installed an older Git to watch the commands fail. The commands themselves were tested, on the Git version installed here. A recalled fact can be right, but the report has to say which kind it is, so the reader knows how much weight to put on it.
 

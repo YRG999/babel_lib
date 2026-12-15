@@ -21,6 +21,4 @@ youtube-downloader-app/src/output*/
 youtube-study/convertcsv/pastes/
 ytdownload/.youtube_quota.json
 ytdownload/_output/
-ytdownload/captions_*
-ytdownload/chat_log_*
 ytdownload/from

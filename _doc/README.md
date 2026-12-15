@@ -61,7 +61,7 @@ This table is a scan list: each row names the topics only. The detail is in the 
 | `chat-summary_2026-12-07.md` | YouTube API quota: Pacific reset, configurable limit, requesting more (livechat 3.5.0); quota summary and check (3.6.0); zsh file lists in checks |
 | `chat-summary_2026-12-12.md` | Limit and sort YouTube comments (2.8.0); search for the error text first; Kick channel's newest VODs (2.9.0); drop duplicate transcript copy (2.10.0); split mixed changes into two commits |
 | `chat-summary_2026-12-13.md` | Trim the CLAUDE.md files against Anthropic's harness guidance; include new files in scans; live chat stream-length flag (3.7.0) |
-| `chat-summary_2026-12-14.md` | Pasted chat converter: pastes without timestamps, gift and rank columns (2.5.0); downloader archive files in an ignored folder (2.11.0); `captions.py` URL argument and flags, `_output/` folder for captions and live chat CSVs, repeated caption lines fixed (captions 1.5.0, livechat 3.8.0) |
+| `chat-summary_2026-12-14.md` | Pasted chat converter: pastes without timestamps, gift and rank columns (2.5.0); downloader archive files in an ignored folder (2.11.0); `captions.py` URL argument and flags, `_output/` folder for captions and live chat CSVs, repeated caption lines fixed (captions 1.5.0, livechat 3.8.0); check of what `captions.py` does when a stream ends |
 
 ### `2024/`
 

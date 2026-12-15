@@ -106,3 +106,18 @@
 - **Not checked:**
   - A stream URL expiring hours into a capture, and a stream ending on its own. Both use the reconnect path that was tested by hand.
   - A capture of several hours.
+
+## Session 3
+
+### captions.py: what happens when the stream ends (a check, no code change)
+
+- **Request:** a capture still running the 1.4.0 code kept printing `Audio queue timeout, checking stream...` and `Audio capture timeout, continuing...` after its stream ended. Does the 1.5.0 code do the same?
+- **Why 1.4.0 never stopped, and why 1.5.0 does:** [programming_notes.md → captions.py: the capture never stopped after the stream ended](../programming_notes.md#captionspy-the-capture-never-stopped-after-the-stream-ended).
+- **Notes added afterwards, at the user's request:** that entry; a seventh case in [programming_reference.md → A check only counts if it ran](../programming_reference.md#a-check-only-counts-if-it-ran) (a test that was given an empty value); [programming_reference.md → Default values: one named constant, used everywhere](../programming_reference.md#default-values-one-named-constant-used-everywhere); and the memory and CPU cost of the long-running ffmpeg, measured with a stand-in live stream, in [README_captions.md → What the always-open ffmpeg costs](../../ytdownload/README_captions.md#what-the-always-open-ffmpeg-costs).
+- **How 1.5.0 was checked:**
+  - A made-up playlist with no end marker and no new pieces: with the option 1.5.0 passes (`-m3u8_hold_counters 12`), ffmpeg stopped by itself after 28 seconds. With ffmpeg's default it was still running after 100 seconds.
+  - A made-up playlist with an end marker: ffmpeg stopped at once.
+  - `captions.py` 1.5.0 was started on the real stream that had just ended. It printed `Stream is no longer live, stopping`, wrote `Stream ended` as the termination reason, printed the two closing lines and exited after 14 seconds.
+- **A stream ending while 1.5.0 was capturing it** was not covered by those tests, which took its two halves apart. The user then ran one and reported that the capture ended properly.
+- **`.gitignore`:** the user moved the files from the earlier captures and removed the two older `ytdownload/` output patterns, which Session 2 had left open. Checked: no such file is left in `ytdownload/`, and `git status` lists none as untracked.
+- **Left as it is:** during the half minute or so before ffmpeg gives up, the script can print `Audio queue timeout, checking stream...` once or twice. That line is harmless there.
