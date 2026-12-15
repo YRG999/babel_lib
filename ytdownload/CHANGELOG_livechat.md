@@ -9,6 +9,17 @@ Versions 4, 6, 7, 10, and 14 were committed to this repository before `livechat.
 
 ---
 
+## [3.8.0] - 2026-12-14
+
+### Added
+
+- The yt-dlp window prints the saved video's full path as its last line when the download finishes. The command gains two fixed options: `--print after_move:filepath`, and `--no-quiet` so the progress lines still show.
+- When the chat capture stops, the script prints the stream's URL under the "Chat log saved to" line and, if a video download was started, a line pointing to the other window for the video's path.
+
+### Changed
+
+- The chat CSV is saved in `ytdownload/_output/`, a gitignored folder next to the script, instead of the folder the command was run from. The folder is created on the first run. The "Chat log saved to" line shows the full path. Where the video is saved has not changed. See README_livechat.md → "Where the files are saved".
+
 ## [3.7.0] - 2026-12-13
 
 ### Added

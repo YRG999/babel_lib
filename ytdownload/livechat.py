@@ -133,6 +133,10 @@ OFFLINE_FAST_SECONDS = 120
 OFFLINE_SLOW_WAIT_SECONDS = 60
 OFFLINE_STOP_SECONDS = 1800
 
+# Chat CSVs are saved here: a gitignored folder next to this script, whatever
+# directory the command is run from. captions.py uses the same folder.
+OUTPUT_DIR = Path(__file__).resolve().parent / "_output"
+
 def get_daily_quota_limit() -> int:
     """Return the daily quota limit from YOUTUBE_DAILY_QUOTA, or the default of 10,000.
 
@@ -444,9 +448,15 @@ class YouTubeLiveChatFetcher:
     def _handle_other_event(self, item: Dict[str, Any]) -> tuple:
         return f"Other event type: {item['snippet']['type']}", ''
 
-    def fetch_live_chat(self, video_id: str, flush_interval: int = 300) -> None:
+    def fetch_live_chat(self, video_id: str, flush_interval: int = 300, video_started: bool = False) -> None:
+        """Capture the live chat to a CSV in OUTPUT_DIR until the chat ends or is stopped.
+
+        video_started says a yt-dlp download was opened in another terminal, so the
+        closing lines point to that window for the video's location.
+        """
         timestamp = datetime.now(self.eastern).strftime("%Y%m%d_%H%M%S")
-        filename = f"chat_log_{video_id}_{timestamp}.csv"
+        OUTPUT_DIR.mkdir(exist_ok=True)
+        filename = OUTPUT_DIR / f"chat_log_{video_id}_{timestamp}.csv"
         last_flush_time = time.time()
         termination_reason = None  # Variable to hold termination reason
         start_time = time.time()
@@ -572,6 +582,12 @@ class YouTubeLiveChatFetcher:
                     writer.writerow(['Termination Reason:', termination_reason])
                     f.flush()  # Ensure it's written to disk
                 logging.info(f"Chat log saved to {filename}")
+                # Only a plain 11-character ID is shown as a link
+                if VIDEO_ID_RE.fullmatch(video_id):
+                    logging.info(f"Stream: https://www.youtube.com/watch?v={video_id}")
+                if video_started:
+                    logging.info("Video: the other terminal window prints the saved file's path "
+                                 "when the download finishes.")
                 logging.info("")
                 for line in format_quota_summary(self.quota_manager, self.session_units):
                     logging.info(line)
@@ -804,9 +820,14 @@ def build_ytdlp_command(video_id: str, use_cookies: bool = False) -> str:
     The result is run by a shell in a new terminal, so video_id must already have
     been checked against VIDEO_ID_RE. The cookie option is a fixed literal (Firefox),
     so it adds no user input to the command.
+
+    `--print after_move:filepath` makes yt-dlp print the finished file's full path
+    once the video is in its final place. `--print` also switches yt-dlp to quiet
+    mode, so `--no-quiet` keeps the normal progress output. Both are fixed literals.
     """
     cookie_option = "--cookies-from-browser firefox " if use_cookies else ""
-    return f"yt-dlp {cookie_option}--live-from-start -- {video_id}"
+    return (f"yt-dlp {cookie_option}--live-from-start "
+            f"--no-quiet --print after_move:filepath -- {video_id}")
 
 def open_terminal_with_ytdlp(video_id: str, use_cookies: bool = False) -> bool:
     """Open a new terminal window and start downloading the live stream with yt-dlp.
@@ -943,6 +964,7 @@ def main():
     print(f"\nExtracted video ID: {video_id}")
 
     # The video is downloaded by default; --no-video captures the chat only
+    video_started = False
     if args.no_video:
         print("Not downloading the video (--no-video).")
         if args.cookies:
@@ -950,6 +972,7 @@ def main():
     else:
         print(f"Opening new terminal window to download live stream...")
         if open_terminal_with_ytdlp(video_id, use_cookies=args.cookies):
+            video_started = True
             time.sleep(2)  # Give terminal time to open
         else:
             print("Skipping the video download: the input is not an 11-character YouTube video ID.")
@@ -957,7 +980,7 @@ def main():
     print(f"\nStarting live chat capture...")
 
     # Start capturing chat
-    fetcher.fetch_live_chat(video_id)
+    fetcher.fetch_live_chat(video_id, video_started=video_started)
 
 if __name__ == "__main__":
     main()

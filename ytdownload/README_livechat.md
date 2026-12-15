@@ -89,9 +89,24 @@ Stream length: 8 h (change with --hours). 1,999 checks left today, so checking a
 The script will:
 
 1. Extract the video ID from your input
-2. Open a new terminal window that runs `yt-dlp --live-from-start -- VIDEO_ID` (with `--cookies-from-browser firefox` added when you pass `--cookies`; skipped with `--no-video`)
+2. Open a new terminal window that runs `yt-dlp --live-from-start --no-quiet --print after_move:filepath -- VIDEO_ID` (with `--cookies-from-browser firefox` added when you pass `--cookies`; skipped with `--no-video`)
 3. Start capturing live chat in the current terminal
-4. Save all messages to a CSV file: `chat_log_VIDEO_ID_TIMESTAMP.csv`
+4. Save all messages to a CSV file: `ytdownload/_output/chat_log_VIDEO_ID_TIMESTAMP.csv`
+
+### Where the files are saved
+
+- **Chat CSV:** `ytdownload/_output/`. The folder sits next to the script, is created on the first run, and is the same one `captions.py` uses. It doesn't matter which folder you run the command from. Git ignores the folder, so a capture can't end up in a commit.
+- **Video:** not in `_output/`. yt-dlp saves it in the folder the new terminal window starts in, usually your home folder, under a name it builds from the video's title.
+  - When the download finishes, the last line in that window is the saved file's full path. That is what `--print after_move:filepath` does; `--no-quiet` keeps yt-dlp's progress lines, which `--print` would otherwise hide.
+  - The same happens when you stop a live download with one Ctrl+C: yt-dlp joins what it has into one file and then prints the path. Give it time to finish. Closing the window, or pressing Ctrl+C again while it is joining, can leave unfinished files and no path.
+
+When the chat capture stops, for any reason, the chat terminal prints where the CSV is and which stream it came from. The "Video:" line appears only when a download was started:
+
+```txt
+Chat log saved to /path/to/ytdownload/_output/chat_log_VIDEO_ID_20260120_143052.csv
+Stream: https://www.youtube.com/watch?v=VIDEO_ID
+Video: the other terminal window prints the saved file's path when the download finishes.
+```
 
 ### Downloading with cookies (`--cookies`)
 

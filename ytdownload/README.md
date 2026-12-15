@@ -81,7 +81,7 @@ pip install mlx-whisper               # Apple Silicon transcription (macOS only)
 
 ## Usage
 
-All main scripts have interactive `main()` functions that prompt for input. They accept both full YouTube URLs and video IDs.
+The main scripts accept both full YouTube URLs and video IDs. `livechat.py` and `captions.py` take the URL on the command line and prompt for it if it is left out.
 
 ### Live Chat Capture
 
@@ -97,24 +97,19 @@ Captures live chat messages in real-time. Automatically:
 - Tracks API quota usage and prints a quota summary when the session ends. `--check-quota` shows today's use without starting a session. See [Checking your quota](README_livechat.md#checking-your-quota).
 - Exports to CSV with Eastern Time timestamps
 
-**Output:** `{video_id}_livechat_{termination_reason}.csv`
+**Output:** `_output/chat_log_{video_id}_{timestamp}.csv`. See [Where the files are saved](README_livechat.md#where-the-files-are-saved).
 
 **Columns:** Timestamp (ET), Author, Message, Message Type, SuperChat Amount
 
 ### Live Transcription
 
 ```bash
-python captions.py
+python captions.py [--model SIZE] [--language CODE] [--chunk SECONDS] ["URL or video ID"]
 ```
 
-Real-time speech-to-text transcription using mlx-whisper (requires Apple Silicon Mac).
+Real-time speech-to-text transcription using mlx-whisper (requires Apple Silicon Mac). With a URL it starts at once with the defaults (`base`, `en`, 10 seconds); without one it asks for each setting. See [README_captions.md](README_captions.md#usage).
 
-**Options:**
-
-- Whisper model sizes: tiny, base, small, medium, large-v3
-- Configurable chunk duration (default 10 seconds)
-
-**Output:** `{video_id}_livecaptions_{termination_reason}.csv`
+**Output:** `_output/captions_{video_id}_{timestamp}.csv`. See [Where the file is saved](README_captions.md#where-the-file-is-saved).
 
 **Columns:** Timestamp (ET), Start, End, Text
 
@@ -178,7 +173,7 @@ YouTube Live Stream
         ↓
 yt-dlp → Audio stream URL
         ↓
-ffmpeg → Audio chunks (16kHz mono WAV)
+ffmpeg → One continuous stream of raw audio (16kHz mono), cut into chunks by captions.py
         ↓
 mlx-whisper → Transcription (GPU accelerated)
         ↓
@@ -240,7 +235,7 @@ Uses threaded architecture: audio capture in background thread, transcription in
 | Chat flush interval | 300 seconds | How often to write to CSV |
 | Caption chunk duration | 10 seconds | Audio segment length |
 | Whisper model | base | Transcription model size |
-| Audio settings | 16kHz mono | WAV format for transcription |
+| Audio settings | 16kHz mono | Raw audio for transcription, kept in memory |
 | Timezone | US/Eastern | All timestamp outputs |
 
 ## Output Examples

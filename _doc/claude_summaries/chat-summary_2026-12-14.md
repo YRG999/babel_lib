@@ -42,3 +42,67 @@
   - No download was run with the new code.
   - Pylance reported no problems on `main.py`, with a line count.
 - **Both topics, after the last edit:** the private-details scan covered every changed and new tracked file and found none of the usernames or the channel name from the pastes, nor the name of the archive file.
+
+## Session 2
+
+### ytdownload: captions.py takes the URL as an argument; both tools save to `_output/` (captions 1.5.0, livechat 3.8.0)
+
+- **Request:** make `python captions.py "URL"` start with the default answers to its questions, and save the output of `captions.py` and `livechat.py` in a gitignored `_output` folder. Files from captures that were running at the time were not to be moved.
+- **Changes:**
+  - `captions.py` takes the URL and three flags on the command line: [README_captions.md → Usage](../../ytdownload/README_captions.md#usage).
+  - Both tools save their CSV in `ytdownload/_output/`, and print the full path and the stream URL when they stop: [README_captions.md → Where the file is saved](../../ytdownload/README_captions.md#where-the-file-is-saved) and [README_livechat.md → Where the files are saved](../../ytdownload/README_livechat.md#where-the-files-are-saved).
+  - The yt-dlp window that `livechat.py` opens prints the saved video's path when the download finishes (same README section).
+  - The root `.gitignore` ignores `ytdownload/_output/`.
+- **Decisions (the user's):**
+  - Only the CSVs go to `_output/`. The video is still saved where the new terminal window starts.
+  - Flags for the three settings were added as well as the URL.
+  - The flags default to the real values (`base`, `en`, `10`), not to "nothing given". The first plan used an empty default to tell a typed flag from an untyped one; the user asked why, and the simpler design replaced it.
+  - The yt-dlp window should say where the video was saved, with its name.
+- **Decisions (Claude's):**
+  - The folder is found from the script's location, not from the folder the command is run from, so one `.gitignore` line always covers it.
+  - Without a URL, every question is still asked and shows the flag's value in brackets. A wrong model size or chunk length is asked again; before, the first was accepted and the second stopped the script.
+  - The video's path is printed with yt-dlp's own `--print after_move:filepath`, not with `--exec`, which would run a shell command for each file. `--no-quiet` was added because `--print` hides the progress lines.
+  - The stream URL is printed only when the ID is 11 characters of the allowed set.
+  - Two stale "Output:" lines in `ytdownload/README.md`, and one in `ytdownload/CLAUDE.md`, described a file name the scripts don't use. They were corrected.
+- **How it was checked:**
+  - `--help` on both scripts exited 0, and the `captions.py` help shows the three defaults.
+  - `--chunk 0`, `--chunk 2.5` and `--model huge` were each refused with a usage error (exit 2).
+  - The argument function was called with a URL alone, a URL and `--model small`, two flags and no URL, and no arguments. Each gave the expected values.
+  - The question function was fed a wrong model size, two Enters, a wrong chunk length, a right one and an ID. It asked again after each wrong answer and kept `--language fr`.
+  - Both scripts reported `ytdownload/_output` as the output folder when loaded from the repo root and from `ytdownload/`.
+  - The yt-dlp command string was printed with and without cookies. The two new options were then run on one short public video that was not live, in a scratch folder: the progress lines showed and the last line was the saved file's full path.
+  - `git check-ignore` reported the new rule for a file in `ytdownload/_output/`.
+  - The "Subprocess calls" rule was checked against `build_ytdlp_command()` and `open_terminal_with_ytdlp()`: the new options are fixed text with no user input, the video ID is still validated before it goes into the command, and `--` still comes before it. No subprocess call was added, so the review dates in the root `CLAUDE.md` were left as they are.
+- **Live test,** on a stream the user supplied, each run stopped after under a minute with the signal Ctrl+C sends:
+  - `captions.py "URL"` asked nothing, created `_output/`, wrote the CSV there with the termination row, and printed the full path and the stream URL.
+  - `livechat.py --no-video "URL"` wrote its CSV to `_output/` and printed the same two closing lines, without the "Video:" line.
+  - The yt-dlp command, run by hand in a scratch folder with the exact options the script builds, showed its progress lines. After the stop it joined the downloaded parts into one file and printed that file's full path as the last line. The README first said a stopped download might print no path; it was corrected to what was seen.
+  - `git status` listed none of the new files.
+- **Not checked:**
+  - The new terminal window itself was not opened, so the "Video:" closing line was not seen in a run. The command was tested by hand instead.
+  - A download that runs until the stream ends on its own.
+  - Pylance returned no line count for `livechat.py`, so its result does not count. The file compiles and ran.
+- **Left open:**
+  - The two older patterns for `ytdownload/` output stay in `.gitignore` until the captures that were running have finished and the user has moved their files.
+
+### captions.py: caption lines written several times (also in captions 1.5.0)
+
+- **Found in the live test:** about two rows in three of the test capture repeated an earlier row's text. A caption file written by the earlier version also has repeats, at a lower rate, so the fault was not new.
+- **Request:** debug and fix it, and research whether one continuous ffmpeg run that cuts its own chunk files (Claude's first suggestion) is the best fix.
+- **Cause, the options compared, and the fix:** [programming_notes.md → captions.py: caption lines written several times](../programming_notes.md#captionspy-caption-lines-written-several-times). What a user sees: [README_captions.md → Why one ffmpeg, not one per chunk](../../ytdownload/README_captions.md#why-one-ffmpeg-not-one-per-chunk).
+- **Decisions (Claude's):**
+  - The research changed the recommendation. One continuous ffmpeg was kept, but it sends audio through a pipe and the script cuts the chunks, with no chunk files. That removes the question of when a file is finished.
+  - The fix is part of 1.5.0, which had not been committed, and not a new version.
+  - ffmpeg's last error line is shown when it reconnects, with any URL replaced by `<redacted>`, because stream URLs carry signed access values.
+  - ffmpeg is stopped at once on exit, after a first version took 5 seconds to stop.
+- **How it was checked,** all on the stream the user supplied unless stated:
+  - Before the fix: three captures with the old command each recorded 10 seconds of audio in 1.4 seconds, and the third held the same sound as the second.
+  - After the fix: a 100-second run wrote 33 rows with no repeated text and no time out of order. A run with `--chunk 5` also had no repeats.
+  - Stopping took 0.2 seconds, and no ffmpeg from the test was left running.
+  - ffmpeg was stopped by hand partway through a run. The script printed one reconnecting line and carried on, with no repeated chunk.
+  - A short public video that is not live was transcribed once, and the script then stopped by itself.
+  - The "Subprocess calls" rule was checked against the new ffmpeg call in `captions.py`: the arguments are a list with no shell, and the only outside value is the stream URL that yt-dlp returns, placed after `-i`. This is a changed call, not an extra one, so the review dates in the root `CLAUDE.md` were left as they are.
+  - Pylance reported no errors on `captions.py`, with a line count.
+- **Not checked:**
+  - A stream URL expiring hours into a capture, and a stream ending on its own. Both use the reconnect path that was tested by hand.
+  - A capture of several hours.

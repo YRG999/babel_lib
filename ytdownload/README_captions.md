@@ -56,41 +56,34 @@ On first run, the Whisper model will be downloaded from Hugging Face:
 
 Run the script:
 
-```bash
-python ytdownload/captions.py
+```zsh
+python ytdownload/captions.py [--model SIZE] [--language CODE] [--chunk SECONDS] ["URL or video ID"]
 ```
 
-You'll be prompted for:
+| Argument | Effect |
+| --- | --- |
+| `URL or video ID` | Optional. With it, the script starts at once and asks nothing. Without it, the script asks for each setting (see [Without a URL](#without-a-url)). Quote URLs, because zsh expands an unquoted `?`. |
+| `--model SIZE` | Whisper model: `tiny`, `base`, `small`, `medium`, `large` or `large-v3`. Default `base`. See [Model Selection Guide](#model-selection-guide). |
+| `--language CODE` | Language of the speech, e.g. `en` for English. Default `en`. |
+| `--chunk SECONDS` | Length of each audio chunk, a whole number of seconds. Default `10`. |
 
-1. **Model size** - Accuracy vs. speed tradeoff (default: base)
-2. **Language code** - e.g., "en" for English (default: en)
-3. **Chunk duration** - Seconds between transcriptions (default: 10)
-4. **YouTube URL or video ID** - accepts any of these formats:
-   - Full URL: `https://www.youtube.com/watch?v=VIDEO_ID`
-   - Short URL: `https://youtu.be/VIDEO_ID`
-   - Live URL: `https://www.youtube.com/live/VIDEO_ID`
-   - Just the ID: `VIDEO_ID`
+The URL can be in any of these formats:
+
+- Full URL: `https://www.youtube.com/watch?v=VIDEO_ID`
+- Short URL: `https://youtu.be/VIDEO_ID`
+- Live URL: `https://www.youtube.com/live/VIDEO_ID`
+- Just the ID: `VIDEO_ID`
 
 ### Example
 
 ```txt
-Whisper model sizes (runs on Apple Silicon GPU):
-  tiny   - Fastest, least accurate
-  base   - Good balance [default]
-  small  - Better accuracy
-  medium - High accuracy
-  large-v3 - Best accuracy (requires more memory)
+$ python ytdownload/captions.py "https://www.youtube.com/watch?v=VIDEO_ID"
 
-Enter model size [base]:
-Enter language code [en]:
-Enter chunk duration in seconds [10]:
-Enter YouTube URL or video ID: https://www.youtube.com/watch?v=dQw4w9WgXcQ
-
-Extracted video ID: dQw4w9WgXcQ
+Extracted video ID: VIDEO_ID
 Model: base, Language: en, Chunk: 10s
 
-Starting caption capture for video: dQw4w9WgXcQ
-Output file: captions_dQw4w9WgXcQ_20260120_143052.csv
+Starting caption capture for video: VIDEO_ID
+Output file: /path/to/ytdownload/_output/captions_VIDEO_ID_20260120_143052.csv
 Model: base, Language: en
 Chunk duration: 10s
 Press Ctrl+C to stop
@@ -100,6 +93,36 @@ Starting audio capture...
 2026-01-20 14:30:52 EST: Hello everyone, welcome to the stream...
 2026-01-20 14:31:02 EST: Today we're going to be talking about...
 ```
+
+To change one setting and keep the other defaults, add its flag:
+
+```zsh
+python ytdownload/captions.py --model small "https://www.youtube.com/watch?v=VIDEO_ID"
+```
+
+When the capture stops, for any reason, the script prints where the file is and which stream it came from:
+
+```txt
+Caption log saved to /path/to/ytdownload/_output/captions_VIDEO_ID_20260120_143052.csv
+Stream: https://www.youtube.com/watch?v=VIDEO_ID
+```
+
+### Without a URL
+
+Run with no URL and the script asks four questions: model size, language code, chunk duration, and the URL or video ID. Each of the first three shows its default in brackets, and Enter accepts it. A flag changes the value in the brackets, so `--language fr` makes the second question `Enter language code [fr]:`. An answer that isn't a model size or a whole number of seconds is asked again.
+
+```txt
+$ python ytdownload/captions.py
+
+Enter model size [base]:
+Enter language code [en]:
+Enter chunk duration in seconds [10]:
+Enter YouTube URL or video ID: https://www.youtube.com/watch?v=VIDEO_ID
+```
+
+### Where the file is saved
+
+`ytdownload/_output/captions_VIDEO_ID_TIMESTAMP.csv`. The `_output/` folder sits next to the script, is created on the first run, and is the same one `livechat.py` uses. It doesn't matter which folder you run the command from. Git ignores the folder, so a capture can't end up in a commit.
 
 ## Model Selection Guide
 
@@ -115,7 +138,7 @@ Starting audio capture...
 
 The script creates a CSV file with the following columns:
 
-- **Timestamp (ET)**: Eastern Time wall-clock timestamp of when the words were spoken. This is the primary time reference — computed as the moment the audio chunk began capturing plus the segment's Start offset.
+- **Timestamp (ET)**: Eastern Time wall-clock timestamp of when the words were spoken. This is the primary time reference — computed as the moment the capture connected, plus the amount of audio read before this chunk, plus the segment's Start offset. Because it counts audio, not the clock, the times stay in step with the sound and never go backwards. They run later than the live moment by a roughly constant amount (see [Latency](#latency)).
 - **Start**: Start time of the segment within its audio chunk (seconds). Not a wall-clock time — resets to 0 at the beginning of each chunk.
 - **End**: End time of the segment within its audio chunk (seconds). Same frame of reference as Start.
 - **Text**: The transcribed text. `[silence]` rows have an empty Start and End and indicate that no speech was detected for 5 or more consecutive minutes.
@@ -141,10 +164,11 @@ The last row includes the termination reason (stream ended, user interrupt, etc.
 ## How It Works
 
 1. **Stream URL Acquisition**: Uses yt-dlp to get the live audio stream URL
-2. **Audio Chunking**: ffmpeg captures audio in chunks (default 10 seconds)
-3. **Transcription**: Each chunk is transcribed using mlx-whisper on the GPU
-4. **Output**: Captions are printed to console and saved to CSV
-5. **URL Refresh**: If the stream URL expires, it automatically fetches a new one
+2. **Audio Capture**: one ffmpeg process stays connected to the stream and sends the sound to the script as raw audio, through a pipe
+3. **Audio Chunking**: the script cuts that audio into chunks (default 10 seconds) by counting it. See [Why one ffmpeg, not one per chunk](#why-one-ffmpeg-not-one-per-chunk)
+4. **Transcription**: Each chunk is transcribed using mlx-whisper on the GPU
+5. **Output**: Captions are printed to console and saved to CSV
+6. **Reconnecting**: if ffmpeg stops (the stream URL expired, or the network failed), the script checks that the stream is still live, fetches a new URL and starts ffmpeg again
 
 ### Architecture
 
@@ -155,7 +179,10 @@ YouTube Live Stream
    yt-dlp (get stream URL)
        │
        ▼
-   ffmpeg (capture audio chunks)
+   ffmpeg (one process, raw audio through a pipe)
+       │
+       ▼
+   captions.py (cut into chunks)
        │
        ▼
    mlx-whisper (transcribe on GPU)
@@ -164,30 +191,40 @@ YouTube Live Stream
    CSV file + console output
 ```
 
+### Why one ffmpeg, not one per chunk
+
+Up to version 1.4.0 the script started a new ffmpeg for every chunk. On some streams that wrote most caption lines several times. A new ffmpeg begins a few pieces behind the live point of the stream and reads them at download speed, so each new one re-read sound the one before already had.
+
+With one ffmpeg that stays connected, every moment of sound is read once. "10 seconds" is an exact amount of data (320,000 bytes at the audio format Whisper uses), and the script reads that amount each time, waiting until it has arrived.
+
+- **One small repeat is still possible** when ffmpeg has to be started again after a dropped connection or an expired URL. A restart begins at the newest piece of the stream, so at most about one piece (a few seconds) can be read twice. This happens rarely, perhaps once in several hours.
+- How the problem was found, and the other fixes that were considered: [`_doc/programming_notes.md`](../_doc/programming_notes.md#captionspy-caption-lines-written-several-times).
+
 ## Cost & Runtime
 
 **There are no API costs.** Everything runs locally on your Mac:
 
 - `yt-dlp` fetches a stream URL from YouTube for free
-- `ffmpeg` downloads audio chunks directly from that URL
+- `ffmpeg` reads the audio directly from that URL
 - `mlx-whisper` transcribes on your Apple Silicon GPU — no cloud, no tokens, no billing
 
 The only resources consumed are electricity and GPU time on your own machine.
 
 **It can run for hours.** The script is designed to run for the full duration of a live stream. The main limits are:
 
-- **Stream URL expiration** — YouTube stream URLs expire periodically; the script detects the 403 error and automatically fetches a new URL
-- **Disk space** — audio chunks are written to a temp directory and deleted immediately after transcription, so disk usage stays flat; only the CSV grows
+- **Stream URL expiration** — YouTube stream URLs expire periodically; ffmpeg then stops, and the script fetches a new URL and starts it again
+- **Disk space** — audio is kept in memory, a few chunks at most, and never written to disk; only the CSV grows
 - **GPU memory** — the Whisper model stays loaded the whole time (~500 MB for `base`); no other memory accumulates
 
-The only things that stop it are Ctrl+C, the stream ending naturally, or too many consecutive ffmpeg failures.
+The only things that stop it are Ctrl+C, the stream ending naturally, or five reconnections in a row that produce no audio.
 
 ## Latency
 
 The transcription delay is approximately:
 
 - **Chunk duration** (default 10s) + **Transcription time** (~1-3s for base model)
-- Total: ~11-15 seconds behind real-time
+- Total: ~11-15 seconds behind the audio the script receives
+- The audio itself arrives a little behind the live stream, because ffmpeg starts a few pieces back from the live point (about 15 seconds on a stream with 5-second pieces). The first chunks therefore appear quickly, and the times in the CSV run later than the moment the words were spoken by about that much.
 
 For lower latency, reduce chunk duration (e.g., 5 seconds), but this may affect accuracy for sentences that span chunk boundaries.
 
@@ -195,9 +232,9 @@ For lower latency, reduce chunk duration (e.g., 5 seconds), but this may affect 
 
 The script handles:
 
-- Stream URL expiration (auto-refresh)
-- Network errors and timeouts
-- ffmpeg capture failures
+- Stream URL expiration (new URL, ffmpeg restarted)
+- Network errors and timeouts (a connection that sends nothing for 30 seconds is dropped and restarted)
+- ffmpeg capture failures (up to five restarts in a row without audio)
 - Transcription errors
 - Keyboard interrupts (Ctrl+C)
 - Stream ending naturally

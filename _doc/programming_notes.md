@@ -2,6 +2,7 @@
 
 *Troubleshooting log — add new entries here when you encounter and solve a specific problem. Include: date, problem, cause, fix, and references, plus an "In plain English" subsection explaining it without jargon. For reference tables, API links, and conceptual notes organized by topic, use [programming_reference.md](programming_reference.md).*
 
+- [captions.py: caption lines written several times](#captionspy-caption-lines-written-several-times)
 - [convertcsv.py: a paste without timestamps merged most messages into a few rows](#convertcsvpy-a-paste-without-timestamps-merged-most-messages-into-a-few-rows)
 - [livechat.py: the last messages when a chat ends](#livechatpy-the-last-messages-when-a-chat-ends)
 - [A scan of changed files skipped a new file: git diff lists tracked files only](#a-scan-of-changed-files-skipped-a-new-file-git-diff-lists-tracked-files-only)
@@ -29,6 +30,71 @@
 - [VS Code black screen UI](#vs-code-black-screen-ui)
 - [Update GitHub CLI passphrase & add once](#update-github-cli-passphrase--add-once)
 - [yt-dlp downloading audio-only webm](#yt-dlp-downloading-audio-only-webm)
+
+## captions.py: caption lines written several times
+
+- *Mon, Dec 14, 2026*
+- **Session:** [chat-summary_2026-12-14.md](claude_summaries/chat-summary_2026-12-14.md)
+
+**Problem:** a test capture with `ytdownload/captions.py` wrote most sentences two to four times, with times a second or two apart. Of 132 rows, 88 had the same text as an earlier row. A caption file made by the same code on another stream had far fewer repeats (141 of 885 rows), so the problem had gone unnoticed.
+
+**How the script captured audio (up to 1.4.0):** for every chunk it started a new ffmpeg with `-t 10`, meaning "record 10 seconds, then stop", and wrote the result to a temporary `.wav` file.
+
+**Cause:** a YouTube live stream is delivered as HLS: a playlist of short audio pieces, with new ones added as the stream goes on. Two facts about ffmpeg and HLS combine badly:
+
+- A new ffmpeg does not start at the newest piece. It starts three pieces back (`-live_start_index`, default `-3`).
+- Pieces that already exist are downloaded as fast as the network allows, not at the speed of the sound.
+
+On the test stream each piece was 5 seconds long. Three pieces are 15 seconds of audio that already exist, which is more than the 10 seconds asked for. So each ffmpeg finished without waiting for any new audio.
+
+**How it was confirmed:** three captures were run one after another with the script's own ffmpeg command, and measured:
+
+| Check | Result |
+| --- | --- |
+| Time taken to record 10 seconds of audio | 1.4 seconds, each time |
+| Where the start of capture 2 is found in capture 1 | 5.05 seconds in (a new piece had appeared between them) |
+| Where the start of capture 3 is found in capture 2 | 0.00 seconds in: the same audio again |
+
+The overlap was found by sliding the first 2 seconds of one capture along the one before it and measuring how alike the sound is at each position (a correlation). A first attempt compared the raw bytes and found nothing. That test was too strict: two separate conversions of the same sound differ slightly in their numbers, so they are never identical byte for byte.
+
+**Why the rate differs between streams:** it depends on the length of the pieces. With 2-second pieces, three pieces are only 6 seconds, so ffmpeg has to wait for 4 seconds of new audio, and consecutive chunks overlap much less.
+
+**Fixes considered:**
+
+| Option | Result | Verdict |
+| --- | --- | --- |
+| One ffmpeg for the whole capture, sending raw audio through a pipe; the script cuts it into chunks by counting bytes | Every moment of audio is read once | **Chosen** |
+| One ffmpeg that writes numbered chunk files itself (its `segment` output) | Same | Rejected: the script would have to work out when each file is finished being written |
+| Keep one ffmpeg per chunk, but start at the newest piece (`-live_start_index -1`) | Overlaps or skips audio, depending on timing | Rejected: reduces the problem, doesn't remove it |
+| Keep one ffmpeg per chunk and delete repeated text afterwards | The same audio is still transcribed several times | Rejected: hides the symptom, wastes GPU time, and would delete a phrase someone really said twice |
+| Let yt-dlp download and pass the audio to ffmpeg | Every moment read once | Rejected: two linked processes to manage |
+| Another tool (streamlink) or a streaming-Whisper library | Every moment read once | Rejected: a new dependency and a rewrite |
+
+**The fix (captions 1.5.0):** ffmpeg writes raw audio (`-f s16le`, 16,000 samples a second, one channel, 2 bytes a sample) to its standard output, and the script reads it:
+
+```python
+chunk_bytes = self.chunk_duration * BYTES_PER_SECOND   # 10 s × 32,000 = 320,000 bytes
+data = process.stdout.read(chunk_bytes)                # waits until that much has arrived
+audio = np.frombuffer(data, np.int16).astype(np.float32) / 32768.0
+```
+
+- `read(n)` on a pipe returns exactly `n` bytes, or fewer only when the other end has closed. So a short read means ffmpeg has stopped, and the script then checks whether the stream is still live and reconnects.
+- mlx-whisper accepts audio as an array in memory, so no temporary file is needed.
+- On a reconnect, ffmpeg is started with `-live_start_index -1`, so at most about one piece is read a second time.
+- ffmpeg's messages go to a file, not a pipe. A pipe that nobody reads fills up, and the program writing to it then stops and waits.
+- ffmpeg is stopped with `kill`, not `terminate`. While waiting on the network it took 5 seconds to answer `terminate`; it writes only to the pipe, so stopping it at once loses nothing.
+
+**Result on the same stream:** 33 rows with 0 repeats in 100 seconds, and no row with a time before the row preceding it. Stopping ffmpeg partway through a run produced one "reconnecting" line and no repeated chunk.
+
+**Not tested:** a real URL expiry several hours into a capture, and a stream that ends on its own. Both go through the reconnect path that was tested by stopping ffmpeg by hand.
+
+### In plain English
+
+Picture taking notes from a radio show by phoning a hotline that plays the show. The old script hung up and redialled for every 10 seconds of notes. But the hotline doesn't join you at the live moment: each call starts about 15 seconds back and plays that part at high speed to catch you up. So every call began by replaying what the previous call had already played, and the same sentences were written down again and again.
+
+The fix is to stay on one call for the whole show and count off every 10 seconds of what you hear. Nothing is heard twice, because the call never restarts. If the line drops, you redial once, and you might hear a few seconds again at that one moment.
+
+The reason it looked fine on other shows: some hotlines replay only a few seconds when you call, so the repeats were short and easy to miss.
 
 ## convertcsv.py: a paste without timestamps merged most messages into a few rows
 

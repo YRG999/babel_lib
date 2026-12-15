@@ -1,8 +1,11 @@
-# livecaptions.py
+# captions.py
 #   - Capture live transcriptions from YouTube live streams using yt-dlp + Whisper
-#   - Similar interface to livechat.py
+#   - See README_captions.md for usage instructions and CHANGELOG_captions.md for version history.
+#   - Usage: python captions.py [--model SIZE] [--language CODE] [--chunk SECONDS] [URL or video ID]
+#   - With a URL it starts at once; without one it asks for each setting.
 #   - Uses mlx-whisper (optimized for Apple Silicon)
 
+import argparse
 import os
 import sys
 import time
@@ -20,6 +23,32 @@ import pytz
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(message)s')
+
+# Defaults, used by the command-line flags and by the questions
+DEFAULT_MODEL = "base"
+DEFAULT_LANGUAGE = "en"
+DEFAULT_CHUNK_SECONDS = 10
+
+# Whisper model sizes and their mlx-whisper model names
+MODEL_MAP = {
+    'tiny': 'mlx-community/whisper-tiny-mlx',
+    'base': 'mlx-community/whisper-base-mlx',
+    'small': 'mlx-community/whisper-small-mlx',
+    'medium': 'mlx-community/whisper-medium-mlx',
+    'large': 'mlx-community/whisper-large-v3-mlx',
+    'large-v3': 'mlx-community/whisper-large-v3-mlx',
+}
+
+# Caption CSVs are saved here: a gitignored folder next to this script, whatever
+# directory the command is run from. livechat.py uses the same folder.
+OUTPUT_DIR = Path(__file__).resolve().parent / "_output"
+
+VIDEO_ID_RE = re.compile(r'[0-9A-Za-z_-]{11}')
+
+# Audio format Whisper expects: 16,000 samples a second, one channel,
+# each sample a 2-byte number. So one second of audio is 32,000 bytes.
+SAMPLE_RATE = 16000
+BYTES_PER_SECOND = SAMPLE_RATE * 2
 
 
 def check_dependencies() -> dict:
@@ -78,9 +107,9 @@ class LiveCaptionFetcher:
 
     def __init__(
         self,
-        model_size: str = "base",
-        language: str = "en",
-        chunk_duration: int = 10,
+        model_size: str = DEFAULT_MODEL,
+        language: str = DEFAULT_LANGUAGE,
+        chunk_duration: int = DEFAULT_CHUNK_SECONDS,
     ):
         """
         Initialize the caption fetcher.
@@ -95,16 +124,10 @@ class LiveCaptionFetcher:
         self.chunk_duration = chunk_duration
         self.eastern = pytz.timezone('US/Eastern')
         self._stop_event = threading.Event()
+        self._ffmpeg: Optional[subprocess.Popen] = None  # the running audio capture
 
         # Map model sizes to mlx-whisper model names
-        self.model_map = {
-            'tiny': 'mlx-community/whisper-tiny-mlx',
-            'base': 'mlx-community/whisper-base-mlx',
-            'small': 'mlx-community/whisper-small-mlx',
-            'medium': 'mlx-community/whisper-medium-mlx',
-            'large': 'mlx-community/whisper-large-v3-mlx',
-            'large-v3': 'mlx-community/whisper-large-v3-mlx',
-        }
+        self.model_map = MODEL_MAP
 
     def _is_stream_live(self, video_id: str) -> bool:
         """Check if a YouTube stream is currently live."""
@@ -158,103 +181,169 @@ class LiveCaptionFetcher:
         audio_queue: queue.Queue,
     ) -> None:
         """
-        Stream audio from YouTube and save chunks to temp directory.
+        Read the stream's audio and put it on the queue in chunks.
         Runs in a separate thread.
+
+        One ffmpeg process runs for as long as the connection lasts and sends
+        raw audio down a pipe, so every moment of audio is read exactly once.
+        (Starting a new ffmpeg for each chunk re-read audio the chunk before
+        already had: _doc/programming_notes.md → "captions.py: caption lines
+        written several times".) ffmpeg is restarted only when it stops: the
+        stream URL expired, the network failed, or the stream ended.
         """
-        chunk_index = 0
-        stream_url = self._get_stream_url(video_id)
-
-        if not stream_url:
-            audio_queue.put(None)
-            return
-
         logging.info("Starting audio capture...")
-        url = f"https://www.youtube.com/watch?v={video_id}"
         consecutive_failures = 0
         max_failures = 5
+        first_connection = True
+        error_log = os.path.join(temp_dir, "ffmpeg_errors.log")
 
-        while not self._stop_event.is_set():
-            chunk_file = os.path.join(temp_dir, f"chunk_{chunk_index:05d}.wav")
+        try:
+            while not self._stop_event.is_set():
+                got_audio = False
+                stream_url = self._get_stream_url(video_id)
+                if stream_url:
+                    got_audio = self._read_audio(
+                        stream_url, audio_queue, error_log, from_live_edge=not first_connection,
+                    )
+                    first_connection = False
 
-            try:
-                # Capture a chunk of audio
-                ffmpeg_cmd = [
-                    'ffmpeg',
-                    '-y',  # Overwrite
-                    '-i', stream_url,
-                    '-t', str(self.chunk_duration),
-                    '-vn',  # No video
-                    '-acodec', 'pcm_s16le',
-                    '-ar', '16000',  # 16kHz for Whisper
-                    '-ac', '1',  # Mono
-                    '-loglevel', 'error',
-                    chunk_file,
-                ]
+                if self._stop_event.is_set():
+                    break
 
-                chunk_capture_start = datetime.now(self.eastern)
-                process = subprocess.run(
-                    ffmpeg_cmd,
-                    capture_output=True,
-                    text=True,
-                    timeout=self.chunk_duration + 30,
-                )
-
-                if process.returncode == 0 and os.path.exists(chunk_file):
-                    file_size = os.path.getsize(chunk_file)
-                    if file_size > 1000:  # Minimum valid file size
-                        audio_queue.put((chunk_file, chunk_capture_start))
-                        chunk_index += 1
-                        consecutive_failures = 0
-                        # Periodically verify the stream is still live
-                        if chunk_index % 10 == 0 and not self._is_stream_live(video_id):
-                            logging.info("Stream is no longer live, stopping")
-                            break
-                    else:
-                        logging.warning(f"Chunk too small ({file_size} bytes), skipping")
-                        try:
-                            os.remove(chunk_file)
-                        except OSError:
-                            pass
-                        consecutive_failures += 1
+                # ffmpeg stopped, or there was no URL. Find out why.
+                if got_audio:
+                    consecutive_failures = 0
                 else:
                     consecutive_failures += 1
-                    if process.stderr:
-                        stderr_lower = process.stderr.lower()
-                        # Check if stream ended or URL expired
-                        if '403' in process.stderr or 'forbidden' in stderr_lower:
-                            if not self._is_stream_live(video_id):
-                                logging.info("Stream has ended")
-                                break
-                            logging.info("Stream URL expired, refreshing...")
-                            new_url = self._get_stream_url(video_id)
-                            if new_url:
-                                stream_url = new_url
-                                logging.info("Got new stream URL")
-                                consecutive_failures = 0
-                                continue
-                        elif 'end of file' in stderr_lower or 'eof' in stderr_lower:
-                            logging.info("Stream appears to have ended")
-                            break
+
+                if not self._is_stream_live(video_id):
+                    logging.info("Stream is no longer live, stopping")
+                    break
 
                 if consecutive_failures >= max_failures:
                     logging.error(f"Too many consecutive failures ({max_failures}), stopping")
                     break
 
-            except subprocess.TimeoutExpired:
-                logging.warning("Audio capture timeout, continuing...")
-                consecutive_failures += 1
-                continue
-            except Exception as e:
-                logging.error(f"Error capturing audio: {e}")
-                consecutive_failures += 1
-                time.sleep(1)
-                continue
+                reason = self._last_ffmpeg_error(error_log)
+                logging.info(f"Audio connection stopped{reason}; reconnecting...")
+                # Wait a little longer after each failure in a row: 2, 4, 8... seconds
+                self._stop_event.wait(min(2 ** max(consecutive_failures, 1), 30))
+        except Exception as e:
+            logging.error(f"Error capturing audio: {e}")
+        finally:
+            # Signal end of stream
+            self._put(audio_queue, None)
 
-        # Signal end of stream
-        audio_queue.put(None)
+    def _read_audio(
+        self,
+        stream_url: str,
+        audio_queue: queue.Queue,
+        error_log: str,
+        from_live_edge: bool,
+    ) -> bool:
+        """Run one ffmpeg until it stops, cutting its audio into chunks.
 
-    def _transcribe_chunk(self, audio_file: str) -> list:
-        """Transcribe an audio chunk and return segments."""
+        Returns True if at least one chunk was read. from_live_edge is used
+        when reconnecting: ffmpeg then starts at the newest piece of the
+        stream, not three pieces back, so less audio is read a second time.
+        """
+        import numpy as np
+
+        chunk_bytes = self.chunk_duration * BYTES_PER_SECOND
+        ffmpeg_cmd = [
+            'ffmpeg',
+            '-nostdin',
+            '-loglevel', 'error',
+            # Give up on a connection that sends nothing for 30 s (microseconds)
+            '-rw_timeout', '30000000',
+        ]
+        # These two options exist only for HLS streams (a playlist of short
+        # pieces), which is what YouTube serves for a live stream
+        if 'm3u8' in stream_url:
+            # Give up after about a minute without new audio, not ffmpeg's
+            # default of 1000 reloads of the playlist
+            ffmpeg_cmd += ['-m3u8_hold_counters', '12']
+            if from_live_edge:
+                ffmpeg_cmd += ['-live_start_index', '-1']
+        ffmpeg_cmd += [
+            '-i', stream_url,
+            '-vn',  # No video
+            '-f', 's16le',  # Raw samples, no file header
+            '-acodec', 'pcm_s16le',
+            '-ar', str(SAMPLE_RATE),  # 16kHz for Whisper
+            '-ac', '1',  # Mono
+            '-',  # Write to the pipe
+        ]
+
+        chunk_index = 0
+        with open(error_log, 'wb') as errors:
+            process = subprocess.Popen(ffmpeg_cmd, stdout=subprocess.PIPE, stderr=errors)
+        self._ffmpeg = process
+        assert process.stdout is not None  # set because stdout=PIPE
+        capture_start = datetime.now(self.eastern)
+
+        try:
+            while not self._stop_event.is_set():
+                # Waits until a whole chunk has arrived; shorter only when ffmpeg stops
+                data = process.stdout.read(chunk_bytes)
+                data = data[:len(data) - (len(data) % 2)]  # whole 2-byte samples only
+
+                if len(data) >= BYTES_PER_SECOND:  # ignore a tail under one second
+                    audio = np.frombuffer(data, np.int16).astype(np.float32) / 32768.0
+                    # The chunk's time comes from the amount of audio read so far,
+                    # so the times stay in step with the sound
+                    chunk_start = capture_start + timedelta(seconds=chunk_index * self.chunk_duration)
+                    self._put(audio_queue, (audio, chunk_start))
+                    chunk_index += 1
+
+                if len(data) < chunk_bytes:
+                    break  # ffmpeg stopped
+        finally:
+            self._stop_ffmpeg()
+            # Closed here, by the thread that reads it, never by the main thread
+            process.stdout.close()
+            self._ffmpeg = None
+
+        return chunk_index > 0
+
+    def _put(self, audio_queue: queue.Queue, item) -> None:
+        """Put an item on the queue, giving up once the capture has been stopped."""
+        while True:
+            try:
+                audio_queue.put(item, timeout=1)
+                return
+            except queue.Full:
+                if self._stop_event.is_set():
+                    return
+
+    def _stop_ffmpeg(self) -> None:
+        """Stop the running ffmpeg, if there is one. Safe to call from either thread."""
+        process = self._ffmpeg
+        if process is None:
+            return
+        if process.poll() is None:
+            # Stopped at once, not asked to finish: ffmpeg writes only to the
+            # pipe, so there is no file it could leave half-written, and it can
+            # take seconds to answer a request while it waits on the network
+            process.kill()
+        process.wait()
+
+    def _last_ffmpeg_error(self, error_log: str) -> str:
+        """Return ffmpeg's last error line for a log message, without any URL.
+
+        Stream URLs carry signed access values, so they are replaced.
+        """
+        try:
+            with open(error_log, 'r', encoding='utf-8', errors='replace') as f:
+                lines = [line.strip() for line in f if line.strip()]
+        except OSError:
+            return ""
+        if not lines:
+            return ""
+        return " (" + re.sub(r'https?://\S+', '<redacted>', lines[-1])[:200] + ")"
+
+    def _transcribe_chunk(self, audio_file) -> list:
+        """Transcribe an audio chunk (samples in memory, or a file path) and return segments."""
         import mlx_whisper
 
         model_name = self.model_map.get(self.model_size, 'mlx-community/whisper-base')
@@ -287,7 +376,8 @@ class LiveCaptionFetcher:
         self._stop_event.clear()
 
         timestamp = datetime.now(self.eastern).strftime("%Y%m%d_%H%M%S")
-        filename = f"captions_{video_id}_{timestamp}.csv"
+        OUTPUT_DIR.mkdir(exist_ok=True)
+        filename = OUTPUT_DIR / f"captions_{video_id}_{timestamp}.csv"
 
         logging.info(f"Starting caption capture for video: {video_id}")
         logging.info(f"Output file: {filename}")
@@ -334,10 +424,10 @@ class LiveCaptionFetcher:
                             termination_reason = "Stream ended"
                             break
 
-                        chunk_file, chunk_start_time = item
+                        audio, chunk_start_time = item
 
                         # Transcribe the chunk
-                        segments = self._transcribe_chunk(chunk_file)
+                        segments = self._transcribe_chunk(audio)
 
                         wrote_speech = False
                         for segment in segments:
@@ -368,12 +458,6 @@ class LiveCaptionFetcher:
                                 writer.writerow([timestamp_str, '', '', '[silence]'])
                                 last_output_time = now
 
-                        # Clean up chunk file
-                        try:
-                            os.remove(chunk_file)
-                        except OSError:
-                            pass
-
                         # Periodic flush
                         current_time = time.time()
                         if current_time - last_flush_time >= flush_interval:
@@ -388,12 +472,18 @@ class LiveCaptionFetcher:
                     termination_reason = f"Error: {e}"
                 finally:
                     self._stop_event.set()
+                    # The capture thread may be waiting for audio; stopping
+                    # ffmpeg ends that wait
+                    self._stop_ffmpeg()
 
                     if termination_reason:
                         writer.writerow(['Termination Reason:', termination_reason, '', ''])
                     f.flush()
 
                     logging.info(f"\nCaption log saved to {filename}")
+                    # Only a plain 11-character ID is shown as a link
+                    if VIDEO_ID_RE.fullmatch(video_id):
+                        logging.info(f"Stream: https://www.youtube.com/watch?v={video_id}")
 
         # Wait for audio thread to finish
         audio_thread.join(timeout=5)
@@ -419,7 +509,82 @@ def print_dependency_instructions(status: dict) -> None:
     print()
 
 
+def positive_int(text: str) -> int:
+    """argparse type for --chunk: a whole number greater than zero."""
+    try:
+        value = int(text)
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"'{text}' is not a whole number of seconds")
+    if value <= 0:
+        raise argparse.ArgumentTypeError("seconds must be a whole number greater than 0")
+    return value
+
+
+def parse_args(argv=None) -> argparse.Namespace:
+    """Parse the command-line arguments."""
+    arg_parser = argparse.ArgumentParser(
+        description="Transcribe a YouTube live stream to CSV with Whisper. "
+                    "With a URL it starts at once; without one it asks for each setting."
+    )
+    arg_parser.add_argument(
+        "url", nargs="?",
+        help="YouTube URL or video ID (quote URLs). Prompted for if omitted.",
+    )
+    arg_parser.add_argument(
+        "--model", choices=list(MODEL_MAP), default=DEFAULT_MODEL,
+        help="Whisper model size (default %(default)s).",
+    )
+    arg_parser.add_argument(
+        "--language", default=DEFAULT_LANGUAGE, metavar="CODE",
+        help="Language code of the speech (default %(default)s).",
+    )
+    arg_parser.add_argument(
+        "--chunk", type=positive_int, default=DEFAULT_CHUNK_SECONDS, metavar="SECONDS",
+        help="Length of each audio chunk in seconds (default %(default)s).",
+    )
+    return arg_parser.parse_args(argv)
+
+
+def ask_settings(args: argparse.Namespace) -> None:
+    """Ask for each setting and the URL, and store the answers in args.
+
+    Each question offers the value from the command line (or the default) in
+    brackets; pressing Enter accepts it.
+    """
+    print("Whisper model sizes (runs on Apple Silicon GPU):")
+    print("  tiny   - Fastest, least accurate")
+    print("  base   - Good balance [default]")
+    print("  small  - Better accuracy")
+    print("  medium - High accuracy")
+    print("  large-v3 - Best accuracy (requires more memory)")
+    print()
+
+    while True:
+        answer = input(f"Enter model size [{args.model}]: ").strip().lower() or args.model
+        if answer in MODEL_MAP:
+            args.model = answer
+            break
+        print(f"  Not a model size. Choose one of: {', '.join(MODEL_MAP)}")
+
+    args.language = input(f"Enter language code [{args.language}]: ").strip().lower() or args.language
+
+    while True:
+        answer = input(f"Enter chunk duration in seconds [{args.chunk}]: ").strip()
+        if not answer:
+            break
+        try:
+            args.chunk = positive_int(answer)
+            break
+        except argparse.ArgumentTypeError as e:
+            print(f"  {e}")
+
+    args.url = input("Enter YouTube URL or video ID: ").strip()
+
+
 def main():
+    # Parsed first, so --help works without the dependencies installed
+    args = parse_args()
+
     # Check dependencies
     status = check_dependencies()
     missing = [k for k, v in status.items() if not v]
@@ -429,27 +594,14 @@ def main():
         print_dependency_instructions(status)
         sys.exit(1)
 
-    # Model selection
-    print("Whisper model sizes (runs on Apple Silicon GPU):")
-    print("  tiny   - Fastest, least accurate")
-    print("  base   - Good balance [default]")
-    print("  small  - Better accuracy")
-    print("  medium - High accuracy")
-    print("  large-v3 - Best accuracy (requires more memory)")
-    print()
+    # A URL on the command line starts at once; without one, ask for everything
+    if not args.url:
+        ask_settings(args)
 
-    model_size = input("Enter model size [base]: ").strip().lower() or "base"
-
-    # Language
-    language = input("Enter language code [en]: ").strip().lower() or "en"
-
-    # Chunk duration
-    chunk_input = input("Enter chunk duration in seconds [10]: ").strip()
-    chunk_duration = int(chunk_input) if chunk_input else 10
-
-    # Video URL/ID
-    url_input = input("Enter YouTube URL or video ID: ").strip()
-    video_id = extract_video_id(url_input)
+    model_size = args.model
+    language = args.language
+    chunk_duration = args.chunk
+    video_id = extract_video_id(args.url)
 
     print(f"\nExtracted video ID: {video_id}")
     print(f"Model: {model_size}, Language: {language}, Chunk: {chunk_duration}s")

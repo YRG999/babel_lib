@@ -5,6 +5,27 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.0] - 2026-12-14
+
+### Added
+
+- The URL or video ID can be given on the command line: `python captions.py "URL"`. The script then starts at once with the defaults and asks nothing.
+- `--model`, `--language` and `--chunk` set the model size, language code and chunk length. A model size that doesn't exist, or a chunk length that isn't a whole number above zero, is refused with a usage error.
+- When the capture stops, the script prints the stream's URL under the "Caption log saved to" line.
+
+### Changed
+
+- The CSV is saved in `ytdownload/_output/`, a gitignored folder next to the script, instead of the folder the command was run from. The folder is created on the first run. The "Output file" and "Caption log saved to" lines show the full path.
+- Without a URL the script still asks its four questions. Each shows the value of its flag in brackets, and a wrong model size or chunk length is asked again. Before, a chunk length that wasn't a number stopped the script with an error, and a wrong model size was accepted.
+- Audio is no longer written to temporary `.wav` files. It is read from ffmpeg through a pipe and kept in memory until it is transcribed.
+- The time on each row is worked out from the amount of audio read since the capture connected, so the times stay in step with the sound and never go backwards.
+- A stream that has ended is noticed when ffmpeg stops, not by asking yt-dlp every 10 chunks. A connection that sends nothing for 30 seconds, or a stream with no new audio for about a minute, is dropped and restarted; the script stops after five restarts in a row without audio.
+- Ctrl+C stops ffmpeg at once.
+
+### Fixed
+
+- Caption lines were written several times: on one test stream about two rows in three repeated an earlier row. The script started a new ffmpeg for each chunk, and each one began behind the live point of the stream and re-read audio the one before already had. One ffmpeg now stays connected for the whole capture, so each moment of audio is read once. See README_captions.md → "Why one ffmpeg, not one per chunk".
+
 ## [1.4.0] - 2026-03-10
 
 ### Fixed
