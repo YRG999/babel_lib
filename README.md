@@ -81,15 +81,15 @@ This repo holds many small experiments. If you only want the three YouTube/Kick 
 ```zsh
 git clone --filter=blob:none --sparse "<repo URL>"
 cd babel_lib
-git sparse-checkout set youtube-downloader-app youtube-study ytdownload
+git sparse-checkout set youtube-downloader-app youtube-study ytdownload ytcommon
 ```
 
 Replace `<repo URL>` with the address from the green **Code** button on this repo's GitHub page. This needs Git 2.37 or newer (check with `git --version`).
 
 What you get:
 
-- the three folders named in the last command
-- the files at the top level of the repo: this `README.md`, `requirements.txt`, `.env.example`, `CLAUDE.md` and `.gitignore`. Sparse checkout always includes top-level files.
+- the three folders named in the last command, plus `ytcommon/`, the code they share
+- the files at the top level of the repo: this `README.md`, `requirements.txt`, `pyproject.toml`, `.env.example`, `CLAUDE.md` and `.gitignore`. Sparse checkout always includes top-level files.
 
 What is left out: `_doc/` (notes, reference and session summaries) and the other apps (`encodeDecodeImage/`, `games/`, `other/`, `radius/`, `wordplay/`, `dir_compare/`).
 
@@ -118,6 +118,14 @@ Then install requirements:
 ```zsh
 pip install -r requirements.txt
 ```
+
+Then, from the repo root, install the shared `ytcommon` package (once):
+
+```zsh
+pip install -e .
+```
+
+`ytcommon/` holds code that several tools use, such as the free disk space check in `youtube-downloader-app` and `ytdownload`. Without this step they stop with `No module named 'ytcommon'`. The `-e` ("editable") install points the venv at the folder rather than copying it, so a later edit to `ytcommon/` takes effect without installing again. Why it is a package, not a folder each script finds by path: [`_doc/programming_reference.md` → "A shared package: ytcommon and pip install -e"](_doc/programming_reference.md#a-shared-package-ytcommon-and-pip-install--e).
 
 After the initial setup & requirements, you only have to run the second venv line to activate the virtual environment when running in the future.
 
@@ -235,6 +243,12 @@ See [youtube-downloader-app README](/youtube-downloader-app/README.md) for more 
 
 - `ytdownload/extract_functions.py` - Shared helpers for emoji/text extraction used by `download.py`.
 - `ytdownload/download.py` - Download video, description, transcript, comments, and live chat; converts comments & live chat to CSV.
+
+### ytcommon
+
+Code shared by `youtube-downloader-app` and `ytdownload`, installed once with `pip install -e .` (see [Setup](#setup)):
+
+- `ytcommon/disk.py` — the free disk space check run before a download starts. What it checks and when: [youtube-downloader-app README → "Free disk space check"](youtube-downloader-app/README.md#free-disk-space-check).
 
 ### youtube-study
 

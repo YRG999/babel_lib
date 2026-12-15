@@ -12,6 +12,8 @@ from datetime import datetime, timezone, timedelta
 import click
 import requests
 
+from ytcommon.disk import LowDiskSpace, require_free_space
+
 # Kick retired GET on the old single-video endpoint (kick.com/api/v1/video/{uuid}
 # now answers 405, Allow: DELETE). VOD details come from the channel's video list
 # instead. The newer list (web.kick.com) uses the same new-style IDs as browser
@@ -27,6 +29,13 @@ DEFAULT_CHAT_DELAY_MS = 300
 REQUEST_TIMEOUT = 30
 MAX_RETRIES = 5
 
+# Free disk space needed before a VOD starts. Kick's 1080p60 VODs come to about
+# 2.5 GB per hour of stream (measured from full-length downloads); 3 leaves room.
+# Chat files are a few MB, so chat-only needs little.
+VIDEO_GB_PER_HOUR = 3
+MIN_VIDEO_FREE_GB = 10
+MIN_CHAT_FREE_GB = 1
+
 HEADERS = {
     "User-Agent": (
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
@@ -39,6 +48,30 @@ HEADERS = {
 
 class KickNotFoundError(click.ClickException):
     pass
+
+
+class VodFailed(click.ClickException):
+    """A VOD's download failed after its kick_outputN/ folder was made."""
+
+    def __init__(self, message: str, output_folder: str):
+        super().__init__(message)
+        self.output_folder = output_folder
+
+
+def read_kick_archive(archive: str | None) -> set[str]:
+    """Return the VOD IDs recorded in a download archive ("kick <id>" lines)."""
+    if not archive or not os.path.exists(archive):
+        return set()
+    with open(archive, encoding="utf-8") as f:
+        return {parts[1] for parts in (line.split() for line in f)
+                if len(parts) == 2 and parts[0] == "kick"}
+
+
+def record_kick_archive(archive: str | None, vod_id: str) -> None:
+    """Add a VOD to the download archive once it has downloaded without error."""
+    if archive:
+        with open(archive, "a", encoding="utf-8") as f:
+            f.write(f"kick {vod_id}\n")
 
 
 def parse_vod_url(url: str) -> tuple[str, str]:
@@ -313,6 +346,18 @@ def main(url, video_only, chat_only, chat_delay):
       - <title>_chat.ndjson  Raw chat messages (one JSON object per line)
       - <title>_chat.csv     Chat in CSV (timestamp, username, message, type, badges, ...)
       - <title>.mp4          Video (unless --chat-only)
+
+    Run on its own, this script keeps no download archive; main.py does.
+    """
+    download_from_url(url, video_only, chat_only, chat_delay)
+
+
+def download_from_url(url: str, video_only: bool, chat_only: bool, chat_delay: int,
+                      archive: str | None = None) -> None:
+    """Download one VOD from its URL into a new kick_outputN/.
+
+    archive is a file of "kick <id>" lines: a VOD listed in it is skipped, and
+    the VOD is added once it has downloaded without error.
     """
     if video_only and chat_only:
         raise click.UsageError("--video-only and --chat-only are mutually exclusive.")
@@ -331,7 +376,17 @@ def main(url, video_only, chat_only, chat_delay):
         meta = find_vod(channel_id, start_dt=legacy_start_time(slug, vod_id))
         click.echo(f"  New-style ID: {meta.get('id')}")
 
-    download_vod(meta, slug, channel_id, video_only, chat_only, chat_delay)
+    # The archive holds the list's new-style ID, which an old-style URL maps to.
+    if meta["id"] in read_kick_archive(archive):
+        click.echo("This VOD is already in the download archive, so it was skipped. "
+                   "Use --no-archive to download it again.")
+        return
+
+    try:
+        download_vod(meta, slug, channel_id, video_only, chat_only, chat_delay)
+    except LowDiskSpace as e:
+        raise click.ClickException(str(e))
+    record_kick_archive(archive, meta["id"])
 
 
 def download_channel(slug: str, max_videos: int | None, archive: str | None,
@@ -353,11 +408,7 @@ def download_channel(slug: str, max_videos: int | None, archive: str | None,
     click.echo(f"  {len(vods)} finished VODs listed (Kick keeps about 30 days; "
                "a stream that is live now is left out).")
 
-    done: set[str] = set()
-    if archive and os.path.exists(archive):
-        with open(archive, encoding="utf-8") as f:
-            done = {line.split()[1] for line in f
-                    if len(line.split()) == 2 and line.split()[0] == "kick"}
+    done = read_kick_archive(archive)
     if done:
         skipped = [v for v in vods if v["id"] in done]
         vods = [v for v in vods if v["id"] not in done]
@@ -381,30 +432,57 @@ def download_channel(slug: str, max_videos: int | None, archive: str | None,
     if max_videos is None and not video_only:
         click.echo("Note: chat for many VODs can take hours. Use --max-videos to limit the run.")
 
-    failed = []
+    failed: list[tuple[dict, str | None]] = []  # (VOD, its folder if one was made)
+    not_started: list[dict] = []
     for i, vod in enumerate(vods, 1):
         click.echo(f"\n=== VOD {i} of {len(vods)}: {label(vod)} ===")
         try:
             download_vod(vod, slug, channel_id, video_only, chat_only, chat_delay)
+        except LowDiskSpace as e:
+            # Checked before the VOD's folder is made. Each later VOD would fail
+            # the same way, so stop here instead of leaving broken folders.
+            click.echo(f"Error: {e}", err=True)
+            not_started = vods[i - 1:]
+            break
         except click.ClickException as e:
             click.echo(f"Error: {e.format_message()} — moving on to the next VOD.", err=True)
-            failed.append(vod)
+            failed.append((vod, e.output_folder if isinstance(e, VodFailed) else None))
             continue
-        if archive:
-            with open(archive, "a", encoding="utf-8") as f:
-                f.write(f"kick {vod['id']}\n")
+        record_kick_archive(archive, vod["id"])
 
-    click.echo(f"\nDone: {len(vods) - len(failed)} of {len(vods)} VOD(s) downloaded.")
+    downloaded = len(vods) - len(failed) - len(not_started)
+    click.echo(f"\nDone: {downloaded} of {len(vods)} VOD(s) downloaded.")
+    if not (failed or not_started):
+        return
+
+    lines = []
     if failed:
-        raise click.ClickException(
-            f"{len(failed)} VOD(s) failed: "
-            + ", ".join(label(v) for v in failed)
-        )
+        lines.append(f"{len(failed)} VOD(s) failed. Their folders hold only partial "
+                     "files and are safe to delete:")
+        for vod, folder in failed:
+            where = f"{folder}/" if folder else "(no folder made)"
+            lines.append(f"  {vod.get('start_time')}  {label(vod)}  → {where}")
+    if not_started:
+        lines.append(f"{len(not_started)} VOD(s) not started because the disk is "
+                     "nearly full (no folders made):")
+        for vod in not_started:
+            lines.append(f"  {vod.get('start_time')}  {label(vod)}")
+    if archive:
+        lines.append("Run the same command again to retry them: VODs in the archive "
+                     "are skipped.")
+    else:
+        lines.append("Running the same command again retries every VOD, because "
+                     "--no-archive was given.")
+    raise click.ClickException("\n".join(lines))
 
 
 def download_vod(meta: dict, slug: str, channel_id: int, video_only: bool,
                  chat_only: bool, chat_delay: int) -> None:
-    """Download one VOD (video and/or chat) from its video-list entry into a new kick_outputN/."""
+    """Download one VOD (video and/or chat) from its video-list entry into a new kick_outputN/.
+
+    Raises LowDiskSpace, before any folder is made, when the disk lacks room for
+    the VOD, and VodFailed (naming the folder) when a download step fails.
+    """
     vod_id = meta.get("id")
     if meta.get("is_live"):
         raise click.ClickException(
@@ -438,6 +516,16 @@ def download_vod(meta: dict, slug: str, channel_id: int, video_only: bool,
     else:
         click.echo(f"  Duration: {duration_secs}s")
 
+    # Before the folder is made, so a full disk leaves nothing behind.
+    if chat_only:
+        need_gb, what = MIN_CHAT_FREE_GB, "the chat"
+    else:
+        hours = duration_secs / 3600
+        need_gb = max(MIN_VIDEO_FREE_GB, hours * VIDEO_GB_PER_HOUR)
+        what = f"this {hours:.1f}-hour VOD"
+    free = require_free_space(os.getcwd(), need_gb, what)
+    click.echo(f"  Disk:     {free:.0f} GB free (needs about {need_gb:.0f} GB)")
+
     output_folder = get_new_output_folder()
     safe_title = re.sub(r"[^\w\- ]", "_", f"{channel_username}_{title}")[:80].strip()
     original_cwd = os.getcwd()
@@ -469,6 +557,10 @@ def download_vod(meta: dict, slug: str, channel_id: int, video_only: bool,
                 output_base=safe_title,
                 chat_delay_ms=chat_delay,
             )
+
+    except click.ClickException as e:
+        # Name the folder, so a channel run can say which folders are incomplete.
+        raise VodFailed(e.format_message(), output_folder) from e
 
     finally:
         os.chdir(original_cwd)

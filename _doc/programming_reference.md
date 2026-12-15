@@ -585,6 +585,88 @@ parser.add_argument("--language", default=None)               # 2. "nothing was 
 
 **Real value or "nothing".** On an order form, the size box can come already filled in with "medium", or it can be left empty for the staff to work out later. Already filled in is simpler, and the customer can see what they'll get. An empty box is only worth it when the staff need to know whether you actually chose, for example because a regular customer's saved preference should apply only when the box was left alone.
 
+### A shared package: ytcommon and pip install -e
+
+Added on 2026-12-15, when the free disk space check was needed in three places: `youtube-downloader-app/src/main.py` and `kick_vod_downloader.py`, `ytdownload/livechat.py` and `ytdownload/captions.py`. These scripts live in different folders and are each run directly, so none of them can simply `import` a file from another's folder.
+
+**The setup:**
+
+- `ytcommon/` at the repo root holds the shared code (`ytcommon/disk.py`), with an `__init__.py` that makes the folder a Python *package*.
+- `pyproject.toml` at the repo root describes that package to pip. It lists `packages = ["ytcommon"]` by name. Without the list, setuptools would try to discover packages by itself and could pick up other folders in the repo.
+- `pip install -e .` (run once, from the repo root, with the venv active) registers the package in `venv/`. After that, `from ytcommon.disk import require_free_space` works in any script, whichever folder it is run from.
+
+**Why the name has no hyphen.** `import` takes a Python name: letters, digits and `_`. Python reads `import yt-common` as "yt minus common", which is a syntax error. So the folder is `ytcommon` (`yt_common` would also work).
+
+**What `-e` (editable) does.** A normal `pip install .` copies the package into the venv, so later edits to `ytcommon/` wouldn't take effect until it was installed again. `-e` puts a pointer to the folder in the venv instead, so the venv always uses the current files. pip also writes a `ytcommon.egg-info/` folder of install details next to the code. It is rebuilt by each install, so `.gitignore` leaves it out (`*.egg-info/`).
+
+**Why not `sys.path.insert()`.** A script can add a folder to Python's search path at the top (`sys.path.insert(0, "../..")`). That works, but it depends on where the script sits relative to the shared folder, it breaks without warning when a file moves, and it hides the dependency inside each script. The installed package resolves the same way from anywhere and is set up in one place. A planned follow-up is to move `livechat_to_csv.py`, `vtt_to_text.py` and `extract_comments.py` into the same package, so `youtube-study/` can use them without keeping a second copy.
+
+**If it isn't installed,** the scripts stop at start-up with `ModuleNotFoundError: No module named 'ytcommon'`. The fix is the one-time `pip install -e .` from the root README's setup. A fresh venv needs it again.
+
+**Does `pyproject.toml` publish the package?** No. Asked on 2026-12-15. The file only describes the package; `pip install -e .` registers it in the local `venv/` and uploads nothing.
+
+- **Publishing is separate and deliberate.** Putting a package on PyPI, the public index `pip install <name>` downloads from, takes a PyPI account and API token, a build (`python -m build`) and an upload (`twine upload dist/*`). Nothing in the repo does any of that.
+- **A guard against doing it by mistake.** `pyproject.toml` lists the classifier `Private :: Do Not Upload`. Classifiers are standard labels describing a package; PyPI refuses any upload that carries this one.
+- **Public anyway, as code.** The repo is public on GitHub, so `ytcommon/` can be read, and installed with `pip install git+https://…`, like any other file in it. It holds no private data.
+- **The name isn't reserved.** A different package called `ytcommon` could exist on PyPI, and `pip install ytcommon` would fetch that one. The setup never asks for it by name: it installs from the folder (`pip install -e .`), and `requirements.txt` doesn't list it.
+
+#### In plain English (shared package)
+
+Three workshops need the same measuring tape. Copying it three times means three tapes to keep accurate. Telling each workshop "walk two doors down and look in the left drawer" works until someone moves a drawer. Instead, the tape goes on a shared shelf, and `pip install -e .` puts the shelf in the building's directory. Every workshop asks for "the ytcommon tape" by name and gets the same one, and because the directory points at the shelf (not a copy), sharpening the tape once fixes it for everyone.
+
+The building's directory is private. Listing the shelf in it doesn't put the tape in a shop: selling it would mean packing it, taking it to the shop and signing it in. The "Do Not Upload" label is a sticker on the tape that the shop checks at the counter and refuses.
+
+### The walrus operator `:=` (assignment expression)
+
+Came up on 2026-12-15, while adding the free disk space check to `youtube-downloader-app/src/main.py`. A first draft used `:=`, and Pylance reported the variable it made as "not accessed", so it was taken out again.
+
+**What it is.** `name := value` stores a value in a variable *and* gives that value back, so it can sit inside a larger expression such as an `if` or `while` test. A plain `=` can't do that: `=` is a statement on its own line, and `if x = 5:` is a syntax error. The operator was added in Python 3.8 (PEP 572) and is nicknamed the walrus because `:=` looks like a walrus's eyes and tusks lying on its side.
+
+```python
+# Without it: compute, store, then test, on separate lines
+m = re.search(r"kick\.com/([^/?#]+)", url)
+if m:
+    return f"kick_{m.group(1)}"
+
+# With it: store and test in one line
+if m := re.search(r"kick\.com/([^/?#]+)", url):
+    return f"kick_{m.group(1)}"
+```
+
+**Where it helps:** when a value is computed for a test and then used again inside the block.
+
+- **A regex match,** as in the example: test whether it matched, then read its groups.
+- **A loop that reads until there is nothing left:** `while chunk := f.read(4096): process(chunk)`. Without it, the read has to be written twice, once before the loop and once at the end of it.
+- **A list comprehension that would otherwise call a function twice:** `[y for x in data if (y := clean(x))]` keeps each cleaned value that isn't empty, calling `clean()` once per item.
+
+**Where it doesn't:** when the stored value is never used again. The draft in `main.py` was:
+
+```python
+if expects_video_download := not (metadata_only or transcript_only or comments_only):
+    need_gb, what = MIN_VIDEO_FREE_GB, "a video download"
+else:
+    need_gb, what = MIN_TEXT_FREE_GB, "this download"
+```
+
+Nothing read `expects_video_download` afterwards, so the name only made the line longer and suggested the value mattered later. The plain test says the same thing:
+
+```python
+if metadata_only or transcript_only or comments_only:
+    need_gb, what = MIN_TEXT_FREE_GB, "this download"
+else:
+    need_gb, what = MIN_VIDEO_FREE_GB, "a video download"
+```
+
+**Things to know:**
+
+- **Brackets are often needed.** `:=` binds more loosely than almost everything else, so `if n := len(items) > 10:` stores `True` or `False` (the result of the comparison), not the length. Write `if (n := len(items)) > 10:`.
+- **The variable stays after the `if` or loop,** like any other variable in the function. Only inside a list comprehension does it behave unusually: it is set in the surrounding function, not just inside the comprehension.
+- **Style:** use it when it removes a repeated call or a repeated line, not just to save one line. The repo uses it rarely, and a reader who hasn't met it may find the plain version easier.
+
+#### In plain English (walrus operator)
+
+Normally you write a number on a sticky note first and then ask "is it over 10?" in a second step. The walrus lets you write the note and ask the question in the same breath: "write down the length, and is it over 10?". That is handy when you will look at the note again right after. If nobody ever reads the note, writing it was wasted effort, and the plain question is clearer.
+
 ## Shell (zsh)
 
 ### Shortening a long script path with a variable (`$KCA`)

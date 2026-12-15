@@ -2,6 +2,7 @@
 
 *Troubleshooting log — add new entries here when you encounter and solve a specific problem. Include: date, problem, cause, fix, and references, plus an "In plain English" subsection explaining it without jargon. For reference tables, API links, and conceptual notes organized by topic, use [programming_reference.md](programming_reference.md).*
 
+- [Kick channel run: "14 of 24 VOD(s) downloaded" but 24 folders](#kick-channel-run-14-of-24-vods-downloaded-but-24-folders)
 - [captions.py: the capture never stopped after the stream ended](#captionspy-the-capture-never-stopped-after-the-stream-ended)
 - [captions.py: caption lines written several times](#captionspy-caption-lines-written-several-times)
 - [convertcsv.py: a paste without timestamps merged most messages into a few rows](#convertcsvpy-a-paste-without-timestamps-merged-most-messages-into-a-few-rows)
@@ -31,6 +32,43 @@
 - [VS Code black screen UI](#vs-code-black-screen-ui)
 - [Update GitHub CLI passphrase & add once](#update-github-cli-passphrase--add-once)
 - [yt-dlp downloading audio-only webm](#yt-dlp-downloading-audio-only-webm)
+
+## Kick channel run: "14 of 24 VOD(s) downloaded" but 24 folders
+
+- *Tue, Dec 15, 2026*
+- **Session:** [chat-summary_2026-12-15.md](claude_summaries/chat-summary_2026-12-15.md)
+
+**Problem:** a download of a whole Kick channel (`main.py "https://kick.com/<username>/videos"`, no `--max-videos`) ran for several days, made 24 `kick_outputN/` folders, and ended with `Done: 14 of 24 VOD(s) downloaded.` The folders made it look as if more had downloaded than the message said.
+
+**What the folders showed:**
+
+| Folders | Contents | Meaning |
+| --- | --- | --- |
+| The first 14 | `metadata.json`, a complete `.mp4` (5–77 GB), `_chat.csv`, `_chat.ndjson` | Downloaded |
+| The 15th | `metadata.json`, a 60 GB `.mp4.part` and fragment files | Failed partway through the video |
+| The last 9, all made within one minute | `metadata.json`, and a `.part` of 0–14 MB or nothing | Failed within seconds of starting |
+
+**Cause:** the laptop's disk filled up. The 15th VOD used the last free space, and from then on yt-dlp failed at once on each remaining VOD. The count of 14 was correct. Three things in `kick_vod_downloader.py` (2.11.0) made it confusing:
+
+- `download_vod()` creates the `kick_outputN/` folder and writes `metadata.json` before the video download starts, so a failed VOD still leaves a folder.
+- When yt-dlp exits with an error, `download_vod()` stops before the chat step, so a failed VOD has no chat (the same order as [kick_vod_downloader.py: FixupM3u8 failure and missing chat](#kick_vod_downloaderpy-fixupm3u8-failure-and-missing-chat)). Every finished VOD has chat; there is no limit on how many get it.
+- The closing error listed the failed VODs by title only. Several had the same title, and nothing linked a title to a folder.
+
+**Fix (youtube-downloader-app 3.0.0):**
+
+- **Disk check before each VOD,** before its folder is made: about 3 GB per hour of the VOD, at least 10 GB (1 GB for `--chat-only`). If there isn't enough, the channel run stops, lists the VODs not started and makes no more folders. A check only at the start would not have caught this run: the disk had room then. The check lives in the new shared `ytcommon/disk.py` ([programming_reference.md → "A shared package: ytcommon and pip install -e"](programming_reference.md#a-shared-package-ytcommon-and-pip-install--e)), which `main.py`, `livechat.py` and `captions.py` also use once at start.
+- **Failed VODs are listed with their folders,** one per line with start time and title, marked as safe to delete. `download_vod()` raises `VodFailed`, a `ClickException` that carries the folder name.
+- **A download archive is kept by default** (`src/archive/kick_<username>.txt`), so running the same command again downloads only the VODs that failed or were not started. Before, the archive was kept only with `--archive`, and this run had none, so a rerun would have fetched all 24 again.
+
+User guide: [youtube-downloader-app README → "Free disk space check"](../youtube-downloader-app/README.md#free-disk-space-check) and ["Kick channel: newest VODs"](../youtube-downloader-app/README.md#kick-channel-newest-vods).
+
+**How it was checked:** `download_channel()` was run in a scratch folder with Kick's API, yt-dlp and the chat download replaced by stand-ins: five VODs with the same title, yt-dlp failing on the second, and the disk check failing from the fourth. The run made three folders, recorded the two good VODs in the archive, and ended with the failed VOD and its folder plus the two VODs not started. A second run with the same archive skipped the two recorded VODs and downloaded the other two.
+
+**Recovering a run like this one:** Kick keeps VODs for about 30 days, so get the missing ones soon. Make an archive of the VODs that finished (one `kick <id>` line per finished folder, the `id` from its `metadata.json`), named as the default (`src/archive/kick_<username>.txt`). Delete the folders of the failed VODs, and run the same command again.
+
+### In plain English (14 of 24)
+
+Think of a removal company that sets out a labelled box for each room before packing it. Halfway through, the van is full. The packers keep going, setting out a box for each remaining room, finding no room for anything and moving on. At the end the foreman's sheet says "14 of 24 rooms packed", and that is right: ten boxes are empty or half full. The fix is for the packers to check the van before setting out each box, to stop when it is full, and to give the foreman a list of which boxes are the empty ones. The checklist (the archive) means the next trip only packs the rooms that weren't done.
 
 ## captions.py: the capture never stopped after the stream ended
 

@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.0.0] - 2026-12-15
+
+### Changed
+
+- **Every download keeps a download archive by default,** so a video or VOD downloaded before is skipped. The file is `src/archive/<site>_<channel>.txt` (for example `youtube_ChannelName.txt` or `kick_username.txt`), with the mode added for the other modes (`_metadata-only`, `_transcript-only`, `_comments-only`, `_video-only`, `_chat-only`). For a YouTube URL without the channel's @handle, the channel is looked up with yt-dlp first; if that fails, the file is `youtube_other.txt`, and the run prints yt-dlp's reason. Kick live streams keep no archive.
+- **`--archive` is renamed `--archive-name`.** The old name is removed: a command with `--archive` stops with `No such option`. A file you named before keeps working under `--archive-name`.
+- A single Kick VOD through `main.py` now uses the archive too (before, `--archive` was rejected for it). `kick_vod_downloader.py` run directly keeps no archive. Its download code moved from `main()` into `download_from_url()`.
+- A Kick channel run's closing error lists each failed VOD on its own line, with start time, title and `kick_outputN/` folder, marked as safe to delete. VODs not started because of the disk check are listed separately.
+- A single YouTube video already in the archive prints `Nothing new to download` and its empty `outputN/` folder is removed, instead of `Warning: outputN is empty — the download likely failed`.
+
+### Added
+
+- `--no-archive`: keep no archive for this run, so everything is downloaded and nothing recorded. It can't be combined with `--archive-name`.
+- **Free disk space check** before a folder is made: 10 GB for a YouTube video or Kick live stream, 1 GB for the YouTube `--*-only` modes (once, at the start), and, for each Kick VOD, 3 GB per hour of the VOD with at least 10 GB, or 1 GB with `--chat-only`. In a Kick channel run, a failed check stops the run instead of starting VODs that can't fit. The check is in the new shared package `ytcommon/` at the repo root, installed once with `pip install -e .`.
+
 ## [2.11.0] - 2026-12-14
 
 ### Changed

@@ -48,6 +48,8 @@ A Python tool that captures YouTube live chat messages in real-time and automati
    - Enable YouTube Data API v3
    - Create credentials (API Key)
 
+4. **Install the repo's shared `ytcommon` package** (once, from the repo root): `pip install -e .`. The free disk space check comes from it. See the root README's "Setup".
+
 ## Usage
 
 Run the script:
@@ -261,6 +263,7 @@ The script handles:
 - Network errors and HTTP errors
 - Keyboard interrupts (Ctrl+C)
 - Invalid video IDs or non-live streams
+- A nearly full disk, checked once at start before any API quota is used: the script exits if there is less than 10 GB free on the disk that holds your home folder (where the yt-dlp window saves the video), or less than 1 GB on the disk that holds `_output/` with `--no-video`. How the check works: [youtube-downloader-app README → "Free disk space check"](../youtube-downloader-app/README.md#free-disk-space-check)
 
 All errors are logged, and the CSV file includes the termination reason.
 

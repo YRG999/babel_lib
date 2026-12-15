@@ -34,6 +34,8 @@ brew install ffmpeg pkg-config
 pip install mlx-whisper yt-dlp pytz
 ```
 
+Then install the repo's shared `ytcommon` package once, from the repo root: `pip install -e .`. The free disk space check comes from it. See the root README's "Setup".
+
 The `mlx-whisper` installation includes these dependencies:
 
 - `mlx` and `mlx-metal` - Apple's ML framework
@@ -258,6 +260,7 @@ The script handles:
 - Transcription errors
 - Keyboard interrupts (Ctrl+C)
 - Stream ending naturally
+- A full disk, checked once at start before the settings questions: with less than 1 GB free on the disk that holds `_output/`, the script exits. How the check works: [youtube-downloader-app README → "Free disk space check"](../youtube-downloader-app/README.md#free-disk-space-check)
 
 All errors are logged, and the CSV file includes the termination reason.
 

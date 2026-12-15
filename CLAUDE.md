@@ -26,6 +26,7 @@ One line each. Scripts are run directly (`python youtube-downloader-app/src/main
 
 - `youtube-downloader-app/` — primary downloader for YouTube and Kick. Entry point `src/main.py`. Has its own `CLAUDE.md`.
 - `ytdownload/` — live-stream tools: `livechat.py` (live chat via the YouTube Data API) and `captions.py` (live transcription). Has its own `CLAUDE.md`.
+- `ytcommon/` — package shared by the two downloaders (free disk space check), installed with `pip install -e .`; import it, never copy its code into a script.
 - `youtube-study/` — stand-alone tools, run manually on the downloaders' output and never imported by them: `analysis/`, `convertcsv/`, `word_frequency/`, `organize/`.
 - `dir_compare/dir_compare.sh` — copies files missing in a destination.
 - `browser_history/` — exports Chrome browsing history from its SQLite DB to CSV.
@@ -92,9 +93,9 @@ After any code change, update all related documentation as applicable: `README.m
 
 ## Session Summaries
 
-At the end of each session, add a summary of what was done to `_doc/claude_summaries/chat-summary_YYYY-MM-DD.md` (today's date). If the file exists, append a new numbered section; otherwise create it. Include only what is unique to the session: the request, decisions, what was checked and what was left open. Link to the README or reference entry for how something works; don't explain it again. Leave out changes to gitignored directories (e.g. `_notes/`), because summaries are committed and should reflect tracked changes only.
+At the end of each session, add a summary of what was done to `_doc/claude_summaries/chat-summary_YYYY-MM-DD.md` (today's date). If the file exists, append a new numbered section; otherwise create it. Include only what is unique to the session: the request, decisions, what was checked and what was left open. Mention Pylance only when it found a problem that was fixed, or when a changed file was still unchecked at commit time. A file unchecked at first and then checked clean isn't recorded; still tell the user in the chat about every unchecked file. Why: the user reads these as a record of the work, and routine check results cost tokens without adding to it (the same reason as the markdownlint exception under "Documentation"). Link to the README or reference entry for how something works; don't explain it again. Leave out changes to gitignored directories (e.g. `_notes/`), because summaries are committed and should reflect tracked changes only.
 
-When a session turns up private details that are worth keeping (see "No PII or private items" under Security Practices), write them to a private companion summary. Where it goes and what it holds are in `_notes/CLAUDE.md` → "Private companion summary" (gitignored, so read it on this machine). The public summary then says only that the area was checked and that the details are kept privately. Don't name the private file or its folder in a tracked file. Why: a draft summary once recorded a local permission setting and was about to be committed to the public repo.
+Changes to untracked files (`_notes/`, gitignored data the session wrote) and private details worth keeping (see "No PII or private items" under Security Practices) go in a private companion summary instead. Before writing it, read `_notes/CLAUDE.md` → "Two summaries, one journal" and "Private companion summary" (gitignored, so read it on this machine). The public summary then says only that the area was checked and that the details are kept privately. Don't name the private file or its folder in a tracked file. Why: a draft summary once recorded a local permission setting and was about to be committed to the public repo.
 
 A numbered section covers the work in one commit. Until that commit, treat the section as a draft: fold follow-up work into it. After the commit it is frozen. Later work, including a correction, goes in a new section.
 

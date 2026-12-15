@@ -9,6 +9,12 @@ Versions 4, 6, 7, 10, and 14 were committed to this repository before `livechat.
 
 ---
 
+## [3.9.0] - 2026-12-15
+
+### Added
+
+- A free disk space check at start, before any API quota is used. It needs 10 GB free on the disk that holds the home folder when the video is downloaded (where the yt-dlp window saves it), or 1 GB on the disk that holds `_output/` with `--no-video`. If there is less, the script prints how much is free and exits. It uses the repo's shared `ytcommon` package, which needs a one-time `pip install -e .` from the repo root.
+
 ## [3.8.0] - 2026-12-14
 
 ### Added

@@ -20,6 +20,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 import pytz
+from ytcommon.disk import LowDiskSpace, require_free_space
 
 # Configure logging
 logging.basicConfig(level=logging.INFO, format='%(message)s')
@@ -42,6 +43,10 @@ MODEL_MAP = {
 # Caption CSVs are saved here: a gitignored folder next to this script, whatever
 # directory the command is run from. livechat.py uses the same folder.
 OUTPUT_DIR = Path(__file__).resolve().parent / "_output"
+
+# Free disk space needed at start. The captions CSV is small and audio is kept
+# in memory, so this only catches a disk that is already full.
+MIN_FREE_GB = 1
 
 VIDEO_ID_RE = re.compile(r'[0-9A-Za-z_-]{11}')
 
@@ -592,6 +597,13 @@ def main():
     if missing:
         print("Error: Missing required dependencies")
         print_dependency_instructions(status)
+        sys.exit(1)
+
+    # Once, before the settings prompts, so a full disk is reported first
+    try:
+        require_free_space(str(OUTPUT_DIR), MIN_FREE_GB, "the captions capture")
+    except LowDiskSpace as e:
+        print(f"Error: {e}")
         sys.exit(1)
 
     # A URL on the command line starts at once; without one, ask for everything

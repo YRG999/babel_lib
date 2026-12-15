@@ -23,6 +23,7 @@ from googleapiclient.discovery import build
 from googleapiclient.errors import HttpError
 import pytz
 from dateutil import parser
+from ytcommon.disk import LowDiskSpace, require_free_space
 
 # Load environment variables from .env file
 load_dotenv()
@@ -136,6 +137,11 @@ OFFLINE_STOP_SECONDS = 1800
 # Chat CSVs are saved here: a gitignored folder next to this script, whatever
 # directory the command is run from. captions.py uses the same folder.
 OUTPUT_DIR = Path(__file__).resolve().parent / "_output"
+
+# Free disk space needed at start: a live stream video can run to tens of GB,
+# a chat CSV to a few MB.
+MIN_VIDEO_FREE_GB = 10
+MIN_CHAT_FREE_GB = 1
 
 def get_daily_quota_limit() -> int:
     """Return the daily quota limit from YOUTUBE_DAILY_QUOTA, or the default of 10,000.
@@ -955,7 +961,20 @@ def main():
         print_quota_status()
         return
 
-    fetcher = YouTubeLiveChatFetcher(expected_duration_hours=args.hours)
+    # Once, before any API quota is used. The video goes to the folder the new
+    # terminal starts in (usually the home folder); the chat CSV is a few MB.
+    try:
+        if args.no_video:
+            require_free_space(str(OUTPUT_DIR), MIN_CHAT_FREE_GB, "the chat capture")
+        else:
+            require_free_space(str(Path.home()), MIN_VIDEO_FREE_GB,
+                               "the live stream download")
+    except LowDiskSpace as e:
+        hint = "" if args.no_video else " (Use --no-video if you only need the chat.)"
+        logging.error(f"Error: {e}{hint}")
+        sys.exit(1)
+
+    fetcher =YouTubeLiveChatFetcher(expected_duration_hours=args.hours)
 
     # Accept full YouTube URL or video ID, from the command line or a prompt
     url_input = args.url if args.url else input("Enter YouTube URL or video ID: ")

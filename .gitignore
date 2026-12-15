@@ -3,6 +3,7 @@
 .markdownlint.json
 .vscode/
 __pycache__/
+*.egg-info/
 _notes/
 audio/
 browser_history/

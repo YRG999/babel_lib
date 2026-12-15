@@ -51,6 +51,8 @@ Tools for analysing the downloaded files (chat filtering, sentiment, `vod_offset
    pip install -r requirements.txt
    ```
 
+   Then install the repo's shared `ytcommon` package once, from the repo root (`pip install -e .`), or `main.py` stops with `No module named 'ytcommon'`. Details are in the root README's setup.
+
 3. Install [FFmpeg](https://ffmpeg.org/download.html) for merging audio and video streams into a single MP4 file.
 
 4. Build the YouTube PO token generation script (one-time). YouTube now requires a
@@ -106,7 +108,8 @@ python src/main.py [OPTIONS] "URL"
 | `--sabr` | (YouTube full-download or `--comments-only` mode) **Not needed since yt-dlp 2026.08.19, kept as a fallback.** Download via the SABR dev build of yt-dlp in `venv-sabr` — only if a regular download 403s or dies after a few hundred KB again. Slower (YouTube paces delivery) and briefly opens a minimized Chrome window. Status and setup: see [SABR downloads](#sabr-downloads---sabr) |
 | `--sabr-comments-only` | Shorthand for `--sabr --comments-only`: fetch comments only via `venv-sabr` (same fallback status as `--sabr`) |
 | `--max-videos N` | (YouTube channel/playlist URLs, Kick channel `/videos` page) Only process the first N entries — for a channel, the N newest. See [Limiting and resuming a channel download](#limiting-and-resuming-a-channel-download) and [Kick channel: newest VODs](#kick-channel-newest-vods) |
-| `--archive FILE` | (YouTube, Kick channel) Download archive: skip videos already recorded in `FILE` and record new ones, so a channel download can be resumed. Use a separate file per mode. See [Limiting and resuming a channel download](#limiting-and-resuming-a-channel-download) and [Kick channel: newest VODs](#kick-channel-newest-vods) |
+| `--archive-name FILE` | (YouTube, Kick VOD or channel) Use `FILE` as the download archive instead of the default one. See [Where archive files are kept](#where-archive-files-are-kept) |
+| `--no-archive` | Keep no download archive for this run: download videos even if an archive lists them, and record nothing. See [Limiting and resuming a channel download](#limiting-and-resuming-a-channel-download) |
 | `--max-comments N` | (With `--comments` / `--comments-only`) Fetch at most N comments in total, replies included. See [Limiting comments](#limiting-comments) |
 | `--max-comment-parents N` | (With `--comments` / `--comments-only`) At most N top-level comments |
 | `--max-comment-replies N` | (With `--comments` / `--comments-only`) At most N replies in total; `0` fetches no replies |
@@ -312,35 +315,60 @@ All videos go into one `outputN/` folder, and a failed video (members-only, age-
 
 ### Limiting and resuming a channel download
 
-Without options, every run downloads the whole channel again into a new `outputN/` folder. Two options change that:
+**Every download keeps a download archive** (since version 3.0.0): a text file with one `youtube <video ID>` line per video. Videos already in the file are skipped and newly downloaded ones are added, so a rerun of a channel only fetches new uploads, and an interrupted run picks up where it stopped. A video that failed to download isn't recorded, so the next run retries it. The file is named after the channel: see [Where archive files are kept](#where-archive-files-are-kept).
+
+Two options change what a run downloads:
 
 - **`--max-videos N`** processes only the first N entries of the list — for a channel tab, the N newest videos.
-- **`--archive FILE`** keeps a yt-dlp download archive (one `youtube <video ID>` line per video). Videos already in the file are skipped and newly downloaded ones are added, so an interrupted run picks up where it stopped. A video that failed to download isn't recorded, so the next run retries it. Where the file is kept: [Where archive files are kept](#where-archive-files-are-kept).
+- **`--no-archive`** ignores the archive for this run: everything is downloaded, even videos downloaded before, and nothing is recorded. Use it to download a video a second time.
 
 ```zsh
-# The 10 newest videos; a later run with the same archive only fetches new uploads
-python src/main.py --max-videos 10 --archive channel_archive.txt "https://www.youtube.com/@ChannelName/videos"
+# The 10 newest videos; a later run only fetches new uploads
+python src/main.py --max-videos 10 "https://www.youtube.com/@ChannelName/videos"
+
+# The same video again, although the archive lists it
+python src/main.py --no-archive "https://www.youtube.com/watch?v=VIDEO_ID"
 ```
 
 Notes:
 
 - **Use a tab URL with `--max-videos`.** The limit applies at every level of the list, and a bare channel URL is a list of tabs: `--max-videos 1` gets only the first tab's newest video, while `--max-videos 3` gets up to 3 videos from each of up to 3 tabs.
-- **Use a separate archive file per mode.** `--metadata-only`, `--transcript-only` and `--comments-only` also record the videos they process, so sharing an archive with a full download would make that full download skip those videos.
-- **A rerun with nothing new** prints `No new video saved in outputN` (the folder holds only the channel's own `.info.json` and `.description`). That's expected when every video is already in the archive.
-- Both options also work with `--sabr` and `--sabr-comments-only`. For Kick, they work only with a channel's `/videos` page: see [Kick channel: newest VODs](#kick-channel-newest-vods). A single Kick VOD or live stream URL is rejected.
+- **Each mode has its own archive file.** `--metadata-only`, `--transcript-only` and `--comments-only` also record the videos they process, so sharing an archive with a full download would make that full download skip those videos. The default names keep them apart; with `--archive-name`, give each mode its own file.
+- **A rerun with nothing new** prints `No new video saved in outputN` for a channel (the folder holds only the channel's own `.info.json` and `.description`). For a single video it prints `Nothing new to download` and removes the empty `outputN/` folder. Both are expected when every video is already in the archive.
+- The archive also works with `--sabr` and `--sabr-comments-only`, and for Kick VODs and channels. A Kick live stream keeps no archive, and `--archive-name` or `--no-archive` with one is rejected. `--max-videos` works only for YouTube lists and a Kick channel's `/videos` page.
 
 #### Where archive files are kept
 
 This applies to YouTube and Kick archives alike.
 
+**The default file** is `src/archive/<site>_<channel>.txt`, with the mode added for every mode except a full download:
+
+| URL and mode | Default archive file |
+| --- | --- |
+| `youtube.com/@ChannelName/...`, full download | `youtube_ChannelName.txt` |
+| Any YouTube URL, `--metadata-only` | `youtube_ChannelName_metadata-only.txt` (also `_transcript-only`, `_comments-only`) |
+| `kick.com/username/videos` or a VOD of that channel, video + chat | `kick_username.txt` |
+| A Kick VOD or channel, `--chat-only` | `kick_username_chat-only.txt` (also `_video-only`) |
+
+- **A YouTube URL without the channel's @handle** (`watch?v=`, `youtu.be/`, a playlist, `/channel/UC…`): before downloading, the program asks yt-dlp whose video or list it is (`Looking up the channel name for the download archive...`, a few seconds). If that fails, for example for a private video, it uses `youtube_other.txt` and says why: `Couldn't find the channel (This video is unavailable); using youtube_other.`
+- **A playlist** is filed under the channel that made the playlist, even when its videos come from other channels.
+
+**`--archive-name FILE`** uses another file instead:
+
 | What you pass | File used |
 | --- | --- |
-| A file name alone: `--archive channel_archive.txt` | `src/archive/channel_archive.txt`, whatever folder you run the command from |
-| A path with a folder: `--archive ./channel_archive.txt` or `--archive ~/lists/channel_archive.txt` | That path, as given (a relative one starts at the folder you run the command from) |
+| A file name alone: `--archive-name channel_archive.txt` | `src/archive/channel_archive.txt`, whatever folder you run the command from |
+| A path with a folder: `--archive-name ./channel_archive.txt` or `--archive-name ~/lists/channel_archive.txt` | That path, as given (a relative one starts at the folder you run the command from) |
 
 - `src/archive/` is created the first time it is needed. Git ignores it, because an archive lists the IDs of the videos you downloaded.
 - Each run prints `Download archive: <full path>`, so you can see which file is in use.
+- **`--archive` was renamed `--archive-name` in version 3.0.0.** An old command that uses `--archive` now stops with `No such option: --archive`.
+- **An archive you named before version 3.0.0** keeps working with `--archive-name` and the same name. To have the default name pick it up instead, rename it to the default name (for example `kick_username.txt`).
 - **An archive made before version 2.11.0** is in the folder you ran the command from. Move it into `src/archive/` to keep its history. Until then, a run that names it prints a warning and starts a new, empty archive, so it would download everything again.
+
+#### In plain English (download archive)
+
+The archive is a checklist kept per channel. Each time a video finishes downloading, it is ticked off on that channel's list. The next time you ask for the channel, or for a video on it, the program reads the list first and skips what is already ticked, so nothing is downloaded twice. `--no-archive` means "ignore the checklist this time". Each kind of download (full, chat only, metadata only, …) has its own list, because a video whose chat you saved isn't a video you have saved.
 
 ### Channel download support by feature
 
@@ -356,6 +384,25 @@ This applies to YouTube and Kick archives alike.
 When downloading a channel, comment extraction only processes a single `.info.json` file (the most recently created one). All other per-video `.info.json` files are ignored, so comments are only extracted for the last video downloaded.
 
 > **Recommendation:** Do not enable `--comments` when downloading a channel or multiple videos. Download comments for individual videos instead.
+
+## Free disk space check
+
+Before it creates an output folder, the program checks the free space on the disk it is about to write to. If there isn't enough, it stops with a message such as `Only 4.2 GB free on the disk that holds …; this 24.0-hour VOD needs about 72 GB`, and no folder is made.
+
+| Download | Needs at least | Checked |
+| --- | --- | --- |
+| YouTube video or channel, Kick live stream | 10 GB | Once, at the start |
+| YouTube `--metadata-only`, `--transcript-only`, `--comments-only` | 1 GB | Once, at the start |
+| Kick VOD with video | 3 GB per hour of the VOD, at least 10 GB | Before each VOD |
+| Kick VOD `--chat-only` | 1 GB | Before each VOD |
+
+- **Why a Kick channel checks before each VOD:** a whole channel can be 20+ VODs of 5–80 GB each, downloaded over days. The disk can have plenty of room at the start and still fill up halfway. Then the run stops, lists the VODs it didn't start, and says to run the same command again once there is room. The archive skips the VODs that finished.
+- **3 GB per hour** comes from Kick's 1080p60 VODs, which take about 2.5 GB per hour. A VOD in lower quality needs less, so the check can stop a VOD that would have fitted. Free up space, or use `--chat-only` to get only the chat.
+- The check runs from `ytcommon/disk.py` at the repo root, which `ytdownload/livechat.py` and `captions.py` use too. It must be installed once with `pip install -e .`: see the root README's setup.
+
+### In plain English (free disk space)
+
+Before pouring, the program checks that the bucket has room. For a single download it looks once. For a Kick channel it looks again before each video, because the bucket fills as it goes: a 24-hour stream can take 60 GB or more. If the bucket is nearly full, it stops cleanly instead of starting downloads that are bound to fail halfway.
 
 ## Kick.com
 
@@ -437,9 +484,11 @@ python src/main.py --video-only "https://kick.com/username/videos/UUID"
 #### Examples via kick_vod_downloader.py (direct)
 
 ```zsh
-# Same options and behaviour
+# Same options and behaviour, but no download archive
 python src/kick_vod_downloader.py "https://kick.com/username/videos/UUID"
 ```
+
+Through `main.py`, a VOD is recorded in the channel's download archive (`kick_username.txt`, or `kick_username_chat-only.txt` with `--chat-only`), and a VOD already in it is skipped with `This VOD is already in the download archive`. Add `--no-archive` to download it again. Run directly, `kick_vod_downloader.py` keeps no archive. See [Where archive files are kept](#where-archive-files-are-kept).
 
 Output is written to a new `kick_outputN/` folder:
 
@@ -460,21 +509,23 @@ Pass a channel's video page, `kick.com/<username>/videos`, to download its newes
 # The 5 newest finished VODs, video + chat
 python src/main.py --max-videos 5 "https://kick.com/username/videos"
 
-# Chat only for the 3 newest; a later run with the same archive only fetches new VODs
-python src/main.py --max-videos 3 --chat-only --archive kick_chat_archive.txt "https://kick.com/username/videos"
+# Chat only for the 3 newest; a later run only fetches new VODs
+python src/main.py --max-videos 3 --chat-only "https://kick.com/username/videos"
 ```
 
 - **`--max-videos N`** takes any number: the N newest VODs. Without it, every VOD Kick still lists is downloaded. If N is larger than the list, the run says how many there are and downloads them all.
 - **A stream that is live now is skipped.** It has no finished VOD yet, so it isn't counted: `--max-videos 5` means 5 finished VODs. To record the live stream, see [Live streams](#live-streams--mainpy).
 - **About 30 days only.** Kick's channel list holds roughly the last 30 days of VODs, in one response, so older VODs can't be reached this way.
 - **Chat takes time.** Chat is fetched in 5-second windows with a pause between requests, so a 12-hour VOD takes 35+ minutes and a 24-hour one well over an hour. Each VOD prints its minimum time before chat starts. Use `--video-only` to skip chat.
-- **`--archive FILE`** records each VOD once it has downloaded without error, as a `kick <VOD ID>` line. VODs already in the file are skipped. A VOD that failed, or was interrupted with Ctrl-C, isn't recorded, so the next run tries it again. Use a separate archive file for full, `--video-only` and `--chat-only` runs. A file name alone is kept in `src/archive/`: see [Where archive files are kept](#where-archive-files-are-kept).
-- **One failed VOD doesn't stop the run.** The error is printed and the next VOD starts; the run ends with an error that lists the failed VODs.
+- **The download archive** (`kick_username.txt` by default) records each VOD once it has downloaded without error, as a `kick <VOD ID>` line. VODs already in the file are skipped. A VOD that failed, or was interrupted with Ctrl-C, isn't recorded, so the next run tries it again. Full, `--video-only` and `--chat-only` runs each have their own file. See [Where archive files are kept](#where-archive-files-are-kept).
+- **One failed VOD doesn't stop the run.** The error is printed and the next VOD starts. At the end, `Done: X of Y VOD(s) downloaded` counts only the VODs that finished, and an error lists each failed VOD with its start time, title and folder.
+- **A failed VOD still has a folder.** The `kick_outputN/` folder is made before the download starts, so a failed VOD leaves one holding `metadata.json` and perhaps an unfinished `.mp4.part`, but no chat (chat is fetched after the video). There can therefore be more folders than downloaded VODs. The closing error marks those folders as safe to delete.
+- **A nearly full disk stops the run** before the next VOD, with no folder made: see [Free disk space check](#free-disk-space-check).
 - The YouTube-only options (`--cookies`, `--comments`, `--comments-only`, `--metadata-only`, `--transcript-only`, `--sabr` and the comment limits) are rejected for a Kick channel.
 
 #### In plain English (Kick channel)
 
-Kick keeps a list of each channel's past broadcasts for about a month. Giving the program a channel's video page tells it to read that list, take the most recent N finished broadcasts and download each one, video and chat, as if you had pasted each link yourself. A broadcast that is still going on is left out, the way a TV recorder can't hand you tonight's show before it has finished. The archive file works like a checklist: each finished download is ticked off, and the next run only does what isn't ticked yet.
+Kick keeps a list of each channel's past broadcasts for about a month. Giving the program a channel's video page tells it to read that list, take the most recent N finished broadcasts and download each one, video and chat, as if you had pasted each link yourself. A broadcast that is still going on is left out, the way a TV recorder can't hand you tonight's show before it has finished. The archive file works like a checklist: each finished download is ticked off, and the next run only does what isn't ticked yet. Each broadcast gets its folder as soon as it starts, like a labelled box set out before filling it. A download that fails partway leaves a box that is empty or half full, so count the ticks on the checklist (or the "Done" line), not the boxes.
 
 ### Analysing Kick chat
 

@@ -1,0 +1,19 @@
+# Makes the shared ytcommon/ package importable from every script in the repo.
+# Install once into the shared venv, from the repo root:  pip install -e .
+# Only ytcommon/ is a package: the other folders are scripts run directly, so
+# they are not listed (and setuptools must not discover them on its own).
+
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ytcommon"
+version = "0.1.0"
+description = "Code shared by the repo's download scripts"
+requires-python = ">=3.10"
+# Local use only: PyPI refuses any upload that carries this classifier.
+classifiers = ["Private :: Do Not Upload"]
+
+[tool.setuptools]
+packages = ["ytcommon"]

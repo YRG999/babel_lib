@@ -7,20 +7,29 @@ import os
 import re
 import signal
 import subprocess
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, cast
 import click
+from yt_dlp import YoutubeDL
+from yt_dlp.utils import DownloadError
+from ytcommon.disk import LowDiskSpace, require_free_space
 from downloader import YouTubeDownloader
 from extract_comments import extract_comments_to_csv
 from vtt_to_text import vtt_to_text
 from livechat_to_csv import livechat_json_to_csv
 
-# Download archive files given by name only (--archive channel_archive.txt) are kept here,
-# next to this script. The folder is gitignored: the files list video IDs.
+# Download archive files are kept here, next to this script, when named without
+# a folder (the default name, or --archive-name channel_archive.txt). The folder
+# is gitignored: the files list video IDs.
 ARCHIVE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "archive")
+
+# Free disk space needed before a YouTube or Kick live download starts. Kick VODs
+# are checked one by one in kick_vod_downloader.py, from each VOD's length.
+MIN_VIDEO_FREE_GB = 10
+MIN_TEXT_FREE_GB = 1
 
 
 def _resolve_archive_path(archive: str) -> str:
-    """Return the absolute path of the --archive file.
+    """Return the absolute path of the download archive file.
 
     A bare file name goes in ARCHIVE_DIR (created if missing), whatever folder
     the command is run from. A path that names a folder is used as given.
@@ -29,6 +38,70 @@ def _resolve_archive_path(archive: str) -> str:
         return os.path.abspath(archive)
     os.makedirs(ARCHIVE_DIR, exist_ok=True)
     return os.path.join(ARCHIVE_DIR, archive)
+
+
+class _SilentLogger:
+    """A yt-dlp logger that discards every message."""
+
+    def debug(self, msg: str) -> None:
+        pass
+
+    info = warning = error = debug
+
+
+def _archive_channel(url: str, cookies: bool) -> str:
+    """Return "<site>_<channel>" for the default archive file name.
+
+    Kick URLs and YouTube @handle URLs hold the channel name. For any other
+    YouTube URL (watch?v=, youtu.be, playlist, /channel/ID) yt-dlp looks up
+    the channel's @handle, which takes a few seconds; "youtube_other" if that fails.
+    """
+    m = re.search(r"kick\.com/([^/?#]+)", url)
+    if m:
+        return f"kick_{m.group(1)}"
+    m = re.search(r"youtube\.com/@([^/?#]+)", url)
+    if m:
+        return f"youtube_{m.group(1)}"
+
+    click.echo("Looking up the channel name for the download archive...")
+    opts: Dict[str, Any] = {'quiet': True, 'no_warnings': True,
+                            'remote_components': ['ejs:github'],
+                            # quiet still prints errors; a failed lookup is
+                            # reported below instead.
+                            'logger': _SilentLogger()}
+    if cookies:
+        opts['cookiesfrombrowser'] = ('firefox',)
+    try:
+        # cast: yt-dlp types its options as a TypedDict, as in downloader.py.
+        with YoutubeDL(cast(Any, opts)) as ydl:
+            # process=False: read the page only, without resolving formats or
+            # a playlist's entries.
+            info = ydl.extract_info(url, download=False, process=False) or {}
+    except DownloadError as e:
+        info = {}
+        # "ERROR: [youtube] <id>: This video is unavailable" -> the last part only
+        reason = str(e).splitlines()[0] if str(e) else ""
+        reason = re.sub(r"^ERROR:\s*(\[[^\]]*\]\s*[^:\s]+:\s*)?", "", reason)
+    else:
+        reason = "no channel name in the page"
+    # uploader_id is the @handle, the same name a youtube.com/@handle URL gives.
+    channel = (info.get('uploader_id') or info.get('channel_id') or '').lstrip('@')
+    if not channel:
+        click.echo(f"  Couldn't find the channel ({reason}); using youtube_other.")
+        return "youtube_other"
+    return f"youtube_{channel}"
+
+
+def _default_archive_name(url: str, cookies: bool, mode: Optional[str]) -> str:
+    """Return the default archive file name, e.g. kick_<user>_chat-only.txt.
+
+    Each mode gets its own file: a mode that skips the video still records the
+    ID, and a shared file would make a later full download skip that video.
+    """
+    name = _archive_channel(url, cookies)
+    if mode:
+        name += f"_{mode}"
+    return re.sub(r"[^\w\-]", "_", name) + ".txt"
 
 
 def get_new_output_folder(base_name="output"):
@@ -250,13 +323,18 @@ def _fallback_kick_live(url: str, out: str) -> bool:
               help='(YouTube channel/playlist, Kick channel /videos page) Only process '
                    'the first N entries (for a channel, the N newest). A Kick stream '
                    'that is live now is never counted.')
-@click.option('--archive', type=click.Path(dir_okay=False), default=None,
-              help='(YouTube, Kick channel) Download archive file: skip videos already '
-                   'recorded in it and record new ones, so a channel download can be '
-                   'resumed. Use a separate file per mode (YouTube: full / '
-                   '--metadata-only / --transcript-only / --comments-only; Kick: full / '
-                   '--video-only / --chat-only). A file name alone is kept in '
-                   'src/archive/; a path with a folder is used as given.')
+@click.option('--archive-name', 'archive', type=click.Path(dir_okay=False), default=None,
+              help='(YouTube, Kick VOD or channel) Download archive file to use instead '
+                   'of the default. Every download keeps an archive: videos already '
+                   'recorded in it are skipped and new ones are recorded, so a channel '
+                   'download can be resumed. The default is <site>_<channel>.txt in '
+                   'src/archive/, with the mode added for the other modes (e.g. '
+                   'kick_<user>_chat-only.txt). A file name alone is kept in '
+                   'src/archive/; a path with a folder is used as given. Use a separate '
+                   'file per mode.')
+@click.option('--no-archive', is_flag=True, default=False,
+              help='Keep no download archive: download even videos recorded in one, '
+                   'and record nothing.')
 @click.option('--max-comments', type=click.IntRange(min=0), default=None,
               help='(With --comments / --comments-only) Fetch at most N comments in total, '
                    'replies included. The five --max-* comment options are the fields of '
@@ -275,7 +353,7 @@ def _fallback_kick_live(url: str, out: str) -> bool:
 @click.option('--comment-sort', type=click.Choice(['top', 'new']), default=None,
               help='(With --comments / --comments-only) Order to fetch comments in: '
                    "top comments first, or newest first (yt-dlp's default).")
-def main(url, cookies, comments, metadata_only, transcript_only, comments_only, video_only, chat_only, chat_delay, sabr, sabr_comments_only, max_videos, archive, max_comments, max_comment_parents, max_comment_replies, max_replies_per_thread, max_comment_depth, comment_sort):
+def main(url, cookies, comments, metadata_only, transcript_only, comments_only, video_only, chat_only, chat_delay, sabr, sabr_comments_only, max_videos, archive, no_archive, max_comments, max_comment_parents, max_comment_replies, max_replies_per_thread, max_comment_depth, comment_sort):
     """Download a YouTube video (or just its metadata/transcript) and convert outputs.
 
     URL is the full video URL. Always quote it in zsh/bash to prevent
@@ -301,6 +379,11 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
     then converts subtitles to plain text (repeated caption lines removed)
     and live chat to CSV.
     Comments are not downloaded unless --comments is specified.
+
+    Every download except a Kick live stream keeps a download archive in
+    src/archive/ (e.g. youtube_<handle>.txt, kick_<user>_chat-only.txt), so
+    videos downloaded before are skipped. --no-archive turns it off;
+    --archive-name picks another file.
 
     --comments-only skips everything except comments: they are extracted to
     <title>_comments.csv. The .info.json is kept for debugging or
@@ -331,10 +414,17 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
                or _is_kick_channel_videos_url(url))
     if sabr and is_kick:
         raise click.UsageError("--sabr is YouTube-only.")
-    if (max_videos or archive) and (_is_kick_vod_url(url) or _is_kick_live_url(url)):
+    if max_videos and (_is_kick_vod_url(url) or _is_kick_live_url(url)):
         raise click.UsageError(
-            "--max-videos and --archive work for YouTube and for a Kick channel's "
-            "video page (kick.com/<username>/videos), not a single Kick VOD or live stream."
+            "--max-videos works for YouTube and for a Kick channel's video page "
+            "(kick.com/<username>/videos), not a single Kick VOD or live stream."
+        )
+    if archive and no_archive:
+        raise click.UsageError("--archive-name and --no-archive are mutually exclusive.")
+    if (archive or no_archive) and _is_kick_live_url(url):
+        raise click.UsageError(
+            "A Kick live stream keeps no download archive, so --archive-name and "
+            "--no-archive don't apply."
         )
     if _is_kick_channel_videos_url(url) and (
             cookies or comments or comments_only or metadata_only or transcript_only):
@@ -356,13 +446,21 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
         # The same text works in a plain yt-dlp command:
         #   yt-dlp --extractor-args "youtube:<this>" ...
         click.echo(f"yt-dlp comment settings: {_format_extractor_args(comment_args)}")
+    named = bool(archive)
+    if not (archive or no_archive or _is_kick_live_url(url)):
+        mode = next((m for m, on in [
+            ("metadata-only", metadata_only), ("transcript-only", transcript_only),
+            ("comments-only", comments_only), ("video-only", video_only),
+            ("chat-only", chat_only)] if on), None)
+        archive = _default_archive_name(url, cookies, mode)
     if archive:
         # Resolve now: the download runs after chdir into a new outputN/
         # folder, where a relative path would start a fresh archive each run.
         given = archive
         archive = _resolve_archive_path(given)
         click.echo(f"Download archive: {archive}")
-        if not os.path.dirname(given) and os.path.isfile(given) and not os.path.exists(archive):
+        if (named and not os.path.dirname(given) and os.path.isfile(given)
+                and not os.path.exists(archive)):
             # An archive made before 2.11.0 sits in the folder the command was
             # run from. It is no longer read, so say so before re-downloading.
             click.echo(
@@ -380,15 +478,20 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
 
     if _is_kick_vod_url(url):
         click.echo(f"Detected Kick VOD URL: {url}")
-        from kick_vod_downloader import main as kick_vod_main
-        args = [url]
-        if video_only:
-            args.append("--video-only")
-        if chat_only:
-            args.append("--chat-only")
-        args += ["--chat-delay", str(chat_delay)]
-        kick_vod_main(args, standalone_mode=False)
+        from kick_vod_downloader import download_from_url
+        download_from_url(url, video_only, chat_only, chat_delay, archive)
         return
+
+    # Once, before the folder is made. A full disk is rare, and yt-dlp itself
+    # stops with an error if the disk fills during the download.
+    if metadata_only or transcript_only or comments_only:
+        need_gb, what = MIN_TEXT_FREE_GB, "this download"
+    else:
+        need_gb, what = MIN_VIDEO_FREE_GB, "a video download"
+    try:
+        require_free_space(os.getcwd(), need_gb, what)
+    except LowDiskSpace as e:
+        raise click.ClickException(str(e))
 
     output_folder = get_new_output_folder()
     original_cwd = os.getcwd()
@@ -472,8 +575,8 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
             # channel/playlist's own .info.json is written then).
             click.echo(
                 f"No new video saved in {output_folder}. Videos already in the "
-                "archive are skipped; if a new one was expected, check the output "
-                "above for errors.",
+                "archive are skipped (use --no-archive to download them again); "
+                "if a new one was expected, check the output above for errors.",
                 err=True,
             )
         elif saved and expects_video and not any(
@@ -486,6 +589,15 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
             )
         elif saved:
             click.echo(f"All output files saved in: {output_folder}")
+        elif archive:
+            # Normal for a video already in the archive: both passes skip it.
+            os.rmdir(output_folder)
+            click.echo(
+                "Nothing new to download: everything at this URL is already in the "
+                "download archive (use --no-archive to download it again). If "
+                "something new was expected, check the output above for errors.",
+                err=True,
+            )
         else:
             click.echo(
                 f"Warning: {output_folder} is empty — the download likely failed. "
