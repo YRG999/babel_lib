@@ -257,6 +257,7 @@ Stand-alone analysis tools for files produced by `youtube-downloader-app` and `y
 - `youtube-study/analysis/` — chat analysis (`analyze.py`), metadata extraction (`infojson2csv.py`), Kick chat filtering (`filter_chat.py`), Kick chat sentiment analysis with bot check (`kick-csv-analysis.py`), VOD offset backfill (`add_vod_offset.py`), timestamp converter (`timestamp_converter.py`).
 - `youtube-study/convertcsv/convertcsv.py` — convert manually copied YouTube live chat text blocks to CSV.
 - `youtube-study/word_frequency/word_freq.py` — count significant word frequencies in transcripts, filtering stopwords to surface names and places.
+- `youtube-study/split_text/split_text.py` — split a large transcript into numbered files (default 16,000 characters each) to paste into an LLM chat window.
 - `youtube-study/organize/rename_outputs.py` — rename download folders to `<upload_date>_<timestamp>_<video_id>` from the metadata inside them. Previews by default; `--apply` renames and writes an undo log.
 
 ### livechat downloader

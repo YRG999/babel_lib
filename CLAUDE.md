@@ -27,7 +27,7 @@ One line each. Scripts are run directly (`python youtube-downloader-app/src/main
 - `youtube-downloader-app/` — primary downloader for YouTube and Kick. Entry point `src/main.py`. Has its own `CLAUDE.md`.
 - `ytdownload/` — live-stream tools: `livechat.py` (live chat via the YouTube Data API) and `captions.py` (live transcription). Has its own `CLAUDE.md`.
 - `ytcommon/` — package shared by the two downloaders (free disk space check), installed with `pip install -e .`; import it, never copy its code into a script.
-- `youtube-study/` — stand-alone tools, run manually on the downloaders' output and never imported by them: `analysis/`, `convertcsv/`, `word_frequency/`, `organize/`.
+- `youtube-study/` — stand-alone tools, run manually on the downloaders' output and never imported by them: `analysis/`, `convertcsv/`, `word_frequency/`, `organize/`, `split_text/`.
 - `dir_compare/dir_compare.sh` — copies files missing in a destination.
 - `browser_history/` — exports Chrome browsing history from its SQLite DB to CSV.
 - Small stand-alone scripts: `encodeDecodeImage/`, `games/`, `wordplay/`, `other/`, `radius/`.
