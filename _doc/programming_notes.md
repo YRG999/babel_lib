@@ -1002,6 +1002,25 @@ Disable the legacy setting and use the new extension's `shellStartup` mode, whic
 
 `shellStartup` activates silently before the first prompt appears. `command` (the current default) runs the activation command visibly after the terminal opens.
 
+### Follow-up: `shellStartup` stopped activating (Dec 16, 2026)
+
+After a VS Code update in December 2026, new terminals stopped activating the venv at all, even freshly opened ones. The settings were unchanged, the extension still had `./venv/bin/python` selected for the folder, and its log still said the terminal "should be activated by shell startup script". No error was shown.
+
+`shellStartup` works in two stages. The Python Environments extension puts the activation command in an environment variable (`VSCODE_PYTHON_ZSH_ACTIVATE` for zsh). VS Code's own zsh [shell integration](https://code.visualstudio.com/docs/terminal/shell-integration) script then runs it when the shell starts. The extension didn't change, so the update most likely broke the second stage, which belongs to VS Code.
+
+**Fix:** switch the user setting to `command`, which doesn't depend on shell integration and works in any shell:
+
+```json
+"python.terminal.activateEnvironment": false,
+"python-envs.terminal.autoActivationType": "command"
+```
+
+Keep the legacy setting `false`, or the double activation in this entry comes back. Then restart VS Code, or run **Developer: Reload Window**, and open a new terminal with `+`. Closing and reopening terminals isn't enough: after the change, the extension's log still said `shellStartup`, so the running extension kept the old value until it restarted. Terminal tabs restored after a reload reconnect to their old shells, so only a new one shows whether the change worked. `shellStartup` can be tried again after a later VS Code update. It's quieter, but if it fails again, go back to `command`.
+
+### In plain English
+
+Opening a terminal with the venv on is a two-person job in `shellStartup` mode. The Python extension leaves a note saying "switch on the venv", and VS Code's terminal setup is supposed to read the note as the shell starts. After the update, the note was still being left, but nobody read it. `command` mode is like doing it yourself: the extension types the switch-on line into the terminal the way you would, so it doesn't depend on anyone reading notes. The cost is one visible line at the top of each new terminal.
+
 ### References
 
 - [Terminal Auto-Activation Explained (Microsoft Wiki)](https://github.com/microsoft/vscode-python-environments/wiki/Terminal-Auto%E2%80%90Activation-Explained)
