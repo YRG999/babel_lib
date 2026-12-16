@@ -1,5 +1,5 @@
 import shutil
-from typing import Any, Dict, List, Optional, Set, cast
+from typing import Any, Dict, List, Optional, Set, Tuple, cast
 from yt_dlp import YoutubeDL
 
 
@@ -67,6 +67,79 @@ def _skip_empty_formats(spec: str):
     return select
 
 
+# live_status values of channel/playlist entries that are skipped, as Kick
+# channel downloads skip the current stream: a stream that is live now or
+# scheduled has no finished video yet, and its live chat would be followed
+# until the stream ends (or, for a scheduled one, starts and then ends).
+SKIPPED_LIVE_STATUS = {
+    'is_live': 'live now',
+    'is_upcoming': "a scheduled stream that hasn't started",
+}
+
+PLAYLIST_TYPES = ('playlist', 'multi_video')
+
+
+def _is_nested_playlist(ydl: YoutubeDL, entry: dict) -> bool:
+    """True if a playlist entry is itself a playlist, e.g. a channel's Videos tab.
+
+    The same test yt-dlp uses before applying a match filter: a 'url' entry
+    is a video only if its extractor says the URL is a single video.
+    """
+    if entry.get('_type') in PLAYLIST_TYPES:
+        return True
+    if entry.get('_type') not in ('url', 'url_transparent'):
+        return False
+    try:
+        return not ydl.get_info_extractor(entry['ie_key']).is_single_video(entry['url'])
+    except Exception:
+        return False
+
+
+def _resolve(ydl: YoutubeDL, url: str, ie_key: Optional[str] = None) -> dict:
+    """Read a URL without downloading, following redirects to a playlist.
+
+    process=False reads only the page: a playlist's entries stay a lazy
+    generator, so only the pages actually iterated are fetched.
+    """
+    info = ydl.extract_info(url, download=False, process=False, ie_key=ie_key) or {}
+    for _ in range(5):  # a channel URL may redirect a few times
+        if info.get('_type') not in ('url', 'url_transparent') or not _is_nested_playlist(ydl, info):
+            break
+        info = ydl.extract_info(info['url'], download=False, process=False,
+                                ie_key=info.get('ie_key')) or {}
+    return cast(dict, info)
+
+
+def _pick_videos(ydl: YoutubeDL, playlist: dict, limit: int, chosen: Set[str]) -> int:
+    """Choose the first `limit` finished videos at each level of a playlist.
+
+    Follows yt-dlp's 'playlistend' (the first `limit` entries of each
+    playlist, and of a channel's tabs), except that live and scheduled
+    streams don't count. Adds the chosen video IDs to `chosen` and returns
+    the largest entry position used at any level, for 'playlistend'.
+    """
+    taken = last = deepest = 0
+    if limit < 1:
+        return 0
+    for index, entry in enumerate(playlist.get('entries') or [], start=1):
+        if not entry:
+            continue
+        if _is_nested_playlist(ydl, entry):
+            sub = entry if entry.get('_type') in PLAYLIST_TYPES else _resolve(
+                ydl, entry['url'], entry.get('ie_key'))
+            if sub.get('_type') in PLAYLIST_TYPES:
+                deepest = max(deepest, _pick_videos(ydl, sub, limit, chosen))
+        elif entry.get('live_status') in SKIPPED_LIVE_STATUS:
+            continue
+        elif entry.get('id'):
+            chosen.add(entry['id'])
+        taken += 1
+        last = index
+        if taken >= limit:
+            break  # stop before the next entry, which could cost another page request
+    return max(last, deepest)
+
+
 class YouTubeDownloader:
     def __init__(
         self,
@@ -113,6 +186,60 @@ class YouTubeDownloader:
             opts['extractor_args'] = {'youtube': self.comment_args}
         return opts
 
+    def _choose_videos(self, urls: List[str]) -> Tuple[Optional[Set[str]], int]:
+        """For --max-videos: the video IDs to download and the 'playlistend' to use.
+
+        Lists each channel/playlist without downloading and picks its first
+        N finished videos, so a live or scheduled stream doesn't take one of
+        the N places (as in a Kick channel download). Returns (None, N) when
+        no URL is a playlist, or when the listing fails: then the plain
+        first N entries are used, as before.
+        """
+        limit = cast(int, self.max_videos)
+        opts: Dict[str, Any] = {'quiet': True, 'no_warnings': True,
+                                'remote_components': ['ejs:github']}
+        if self.use_cookies:
+            opts['cookiesfrombrowser'] = ('firefox',)
+        print(f"Listing the newest {limit} video(s); live and scheduled streams don't count...")
+        chosen: Set[str] = set()
+        deepest = 0
+        any_playlist = False
+        try:
+            with YoutubeDL(cast(Any, opts)) as ydl:
+                for url in urls:
+                    info = _resolve(ydl, url)
+                    if info.get('_type') in PLAYLIST_TYPES:
+                        any_playlist = True
+                        deepest = max(deepest, _pick_videos(ydl, info, limit, chosen))
+        except Exception as e:
+            print(f"Warning: couldn't list the videos first ({e}); "
+                  f"using the first {limit} entries, which may include a live or scheduled stream.")
+            return None, limit
+        if not any_playlist:
+            return None, limit
+        return chosen, deepest or limit
+
+    def _match_filter(self, chosen: Optional[Set[str]]):
+        """A yt-dlp match_filter that skips live and scheduled channel/playlist entries.
+
+        Only entries of a channel or playlist are filtered (they carry a
+        playlist_index); a video URL given directly downloads whatever its
+        state, so a live stream can still be saved on purpose. With
+        --max-videos, entries not in `chosen` are skipped too: 'playlistend'
+        applies to every level, so another tab can reach further than needed.
+        """
+        def match(info, *, incomplete=False):
+            if info.get('playlist_index') is None:
+                return None
+            title = info.get('title') or info.get('id') or 'entry'
+            reason = SKIPPED_LIVE_STATUS.get(info.get('live_status'))
+            if reason:
+                return f'Skipping "{title}": {reason}'
+            if chosen is not None and info.get('id') not in chosen:
+                return f'Skipping "{title}": beyond --max-videos {self.max_videos}'
+            return None
+        return match
+
     def download_video_info_comments(self, urls: List[str]) -> List[str]:
         skip_video = self.metadata_only or self.transcript_only or self.comments_only
         if not skip_video:
@@ -125,12 +252,14 @@ class YouTubeDownloader:
         }
         if self.use_cookies:
             base_opts['cookiesfrombrowser'] = ('firefox',)
+        chosen: Optional[Set[str]] = None
         if self.max_videos:
-            # Channel/playlist URLs: only the first N entries (newest first).
-            # Not 'max_downloads': it raises MaxDownloadsReached, which would
-            # abort the loop below and skip the metadata pass. 'playlistend'
-            # gives both passes the same N entries.
-            base_opts['playlistend'] = self.max_videos
+            # Channel/playlist URLs: only the first N finished videos (newest
+            # first). Not 'max_downloads': it raises MaxDownloadsReached, which
+            # would abort the loop below and skip the metadata pass.
+            # 'playlistend' and the chosen IDs give both passes the same videos.
+            chosen, base_opts['playlistend'] = self._choose_videos(urls)
+        base_opts['match_filter'] = self._match_filter(chosen)
 
         # Base for passes that write files but no media. Don't pin a format:
         # YouTube's current clients offer no combined audio+video format, so

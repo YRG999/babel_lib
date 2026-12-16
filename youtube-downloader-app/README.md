@@ -313,13 +313,15 @@ yt-dlp handles channel URLs natively and will iterate over every video in the ch
 
 All videos go into one `outputN/` folder, and a failed video (members-only, age-restricted, HTTP 403) is skipped without stopping the run — the "yt-dlp reported errors" warning then appears once, at the end.
 
+**Live and scheduled streams are skipped** (since version 3.1.0), as in a [Kick channel download](#kick-channel-newest-vods). A stream that is live now, or scheduled but not started, has no finished video yet, and its live chat would keep the run waiting until the stream ends ([Live chat download progress](#live-chat-download-progress)). The run prints a line such as `Skipping "<title>": a scheduled stream that hasn't started` (or `: live now`) and moves on. A finished stream (`was_live`) downloads as normal, and so does a stream that ended so recently that YouTube is still processing it. A video URL given directly is never skipped, so you can still save a live stream on purpose. Not in `--sabr` runs.
+
 ### Limiting and resuming a channel download
 
 **Every download keeps a download archive** (since version 3.0.0): a text file with one `youtube <video ID>` line per video. Videos already in the file are skipped and newly downloaded ones are added, so a rerun of a channel only fetches new uploads, and an interrupted run picks up where it stopped. A video that failed to download isn't recorded, so the next run retries it. The file is named after the channel: see [Where archive files are kept](#where-archive-files-are-kept).
 
 Two options change what a run downloads:
 
-- **`--max-videos N`** processes only the first N entries of the list — for a channel tab, the N newest videos.
+- **`--max-videos N`** processes only the first N entries of the list — for a channel tab, the N newest videos. Live and scheduled streams don't count: the program first lists the channel (`Listing the newest N video(s)…`, a few seconds) and picks the N newest finished videos, so `--max-videos 2` gets 2 videos even when the newest entry is a scheduled stream. If that listing fails, it warns and takes the first N entries as before, skipping any live or scheduled ones among them.
 - **`--no-archive`** ignores the archive for this run: everything is downloaded, even videos downloaded before, and nothing is recorded. Use it to download a video a second time.
 
 ```zsh
@@ -403,6 +405,31 @@ Before it creates an output folder, the program checks the free space on the dis
 ### In plain English (free disk space)
 
 Before pouring, the program checks that the bucket has room. For a single download it looks once. For a Kick channel it looks again before each video, because the bucket fills as it goes: a 24-hour stream can take 60 GB or more. If the bucket is nearly full, it stops cleanly instead of starting downloads that are bound to fail halfway.
+
+## Live chat download progress
+
+A YouTube live chat can take many minutes to download, and its progress line can look stuck:
+
+```text
+[download]    1.73MiB at      0.00B/s (00:11:48) (frag 49)
+```
+
+| Part | Meaning |
+| --- | --- |
+| `frag 49` | yt-dlp fetches chat in batches ("fragments"); 49 batches have arrived so far |
+| `(00:11:48)` | Time spent on the chat so far, **not** time left. yt-dlp can't know how many batches a chat has, so it shows no total, percentage or time left |
+| `0.00B/s` | yt-dlp's speed figure doesn't work for chat downloads; ignore it |
+| `1.73MiB` | Size of the chat file so far |
+
+- **Why it takes a while:** the replay of a stream several hours long can need hundreds of batches. For a stream that is **still live**, yt-dlp follows the chat in real time and doesn't finish until the stream ends. This happens only for a live stream's own URL: a channel download skips live and scheduled streams ([Downloading a channel](#downloading-a-channel)). yt-dlp's own warning about this ("Live chat download runs until the livestream ends") appears only when video and chat download in the same pass, so this program never shows it.
+- **The video is already saved:** a full download fetches the video first and the chat second (the two-pass row in [SABR downloads](#sabr-downloads---sabr)), so a long chat step can't put the video at risk.
+- **Working or stuck?** If the `frag` number keeps going up, it is working. If it stays the same for several minutes, it is a real stall (a network problem, or YouTube slowing down requests). Press Ctrl+C and run the same URL again with `--metadata-only` to fetch only the chat and metadata.
+- **There is no timeout.** The chat download ends only when YouTube stops sending chat (after the stream has ended), or when a request still fails after yt-dlp's retries (10 by default, for network or server errors only). For a stream that is live or hasn't started, it can wait for hours or days.
+- **Stopping early** (e.g. for a stream still live): press Ctrl+C. The chat so far stays in `outputN/` as `<title> [<video ID>].live_chat.json.part` (yt-dlp adds `.part` to a file still being written), but it isn't converted to CSV. To convert it, remove the `.part` ending, then run `python src/livechat_to_csv.py` and enter the file's path when asked.
+
+### In plain English (live chat progress)
+
+Downloading a chat is like copying a long scroll whose length you can't see: you copy it a section at a time and count the sections. The counter can tell you how far you've got, but not how far is left, so there's no progress bar. If the counter keeps climbing, the copying is going fine, however slow it seems. If it stops climbing for several minutes, something is wrong.
 
 ## Kick.com
 

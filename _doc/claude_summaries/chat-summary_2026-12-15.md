@@ -35,3 +35,34 @@
   - The user chose not to retrieve the VODs that failed in the run.
   - Not tested against the live Kick API or a real full video download; the stand-in tests cover the new logic.
   - Moving `livechat_to_csv.py`, `vtt_to_text.py` and `extract_comments.py` into `ytcommon/` is still a separate, planned step.
+
+## Session 2
+
+### Live chat step that looked stuck; channel downloads skip live and scheduled streams (3.1.0)
+
+- **Request:** a YouTube download seemed stuck on the live chat step, showing `[download]    1.73MiB at      0.00B/s (00:11:48) (frag 49)`. Was this caused by the 3.0.0 changes? Then, put the explanation in the docs.
+- **What was found:** nothing was wrong. The `frag` number counts batches of chat, and the time is time spent, not time left. The user confirmed the count kept rising (49, then 56). The 3.0.0 changes weren't involved: the archive snapshot and the disk check run before any download starts, and the chat downloads in the second pass, after the video. That order dates from v2.4.2. Explained in [README → Live chat download progress](../../youtube-downloader-app/README.md#live-chat-download-progress).
+- **Checked in yt-dlp's source (the version installed in the venv):**
+  - The chat downloader starts with no total (`'total_frags': None`), so no percentage or time left can be shown.
+  - It writes to `<file>.live_chat.json.part` until it finishes, so a Ctrl+C leaves a `.part` file.
+  - Its own "runs until the livestream ends" warning is skipped when `skip_download` is set, as in this program's chat pass, so the warning never appears here.
+- **Correction made while writing the docs:** in the chat, Claude had given `livechat_to_csv.py` a file path argument. The script actually asks for the path when it runs, and the README says so.
+- **The real cause (found by the user):** the run was a channel download with `--max-videos 2`, and the newest entry was a scheduled stream. Its video pass failed, and the metadata pass then followed its live chat, which only ends with the stream.
+- **Decision (the user's):** a YouTube channel download should work like a Kick channel download and ignore live and scheduled streams.
+- **Decisions (Claude's):**
+  - `--max-videos N` counts only finished videos, so a scheduled stream doesn't take one of the N places, as on Kick. This needs a listing step before the download. Without it, `playlistend` would give one video instead of two.
+  - Only entries of a channel or playlist are skipped. A live stream's own URL still downloads, so saving one on purpose still works.
+  - A stream that ended but is still being processed (`post_live`) is not skipped, because the format fallback added earlier is there to download those.
+  - The channel's own `.info.json` and the existing messages are kept, because the passes still run on the channel URL, with a filter and not a list of video URLs.
+  - `--sabr` runs are unchanged, because that mode is a fallback that is no longer needed.
+  - How it works: [README → Downloading a channel](../../youtube-downloader-app/README.md#downloading-a-channel).
+- **How it was checked:**
+  - An offline test with made-up channel data (13 checks) covered a flat tab, a bare channel with three tabs, the filter on direct URLs, the channel entry and list entries, and stopping as soon as N videos are found. The first run failed that last check: one extra entry was read, which on a real channel can cost a page request. Fixed, then all 13 passed.
+  - A public channel's Live tab, read without downloading, had two streams live at the top. The picker skipped them, chose entries 3 and 4, and yt-dlp in simulate mode printed both `live now` skips and processed items 3 and 4 only. No channel with a scheduled stream was at hand; the offline test covers that case, and yt-dlp's source marks such entries `is_upcoming`.
+- **Changes:** `downloader.py` (youtube-downloader-app 3.1.0); the app README ([Live chat download progress](../../youtube-downloader-app/README.md#live-chat-download-progress), new, with a plain-English part, and [Downloading a channel](../../youtube-downloader-app/README.md#downloading-a-channel)), CHANGELOG and `CLAUDE.md`.
+- **Follow-up question: does the stuck chat download time out?** No. This was read in yt-dlp's chat loop (`downloader/youtube_live_chat.py`), and at the user's request it was added to [README → Live chat download progress](../../youtube-downloader-app/README.md#live-chat-download-progress). For a scheduled stream, Ctrl+C is the only practical way to stop it. Python had loaded the old code when the run started, so the fix didn't apply to it. Recovery advice for that run:
+  - The video pass had already finished: the scheduled stream failed, and the other video should be saved.
+  - The metadata pass was stuck on the first entry, so the other video's subtitles, description, `.info.json` and chat were missing, and nothing had been converted yet.
+  - After Ctrl+C, delete the `.live_chat.json.part` left behind (it holds the waiting-room chat), then run `--metadata-only` with that video's own URL. Rerunning the channel command wouldn't help, because the video is now in the archive and both passes skip it. `--metadata-only` keeps its own archive file, so it isn't skipped.
+- **Left open:**
+  - Not run as a full real download of a channel whose newest entry is scheduled. That needs such a channel at the time of the test.

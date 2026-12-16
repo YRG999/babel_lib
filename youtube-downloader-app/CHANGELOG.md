@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.0] - 2026-12-15
+
+### Changed
+
+- **YouTube channel and playlist downloads skip live and scheduled streams,** as Kick channel downloads skip the current stream. Before, a scheduled stream at the top of a channel was "downloaded": the video pass failed, and the metadata pass then followed its live chat until the stream ended, so the run seemed to hang. Skipped entries print `Skipping "<title>": live now` or `: a scheduled stream that hasn't started`. A video URL given directly is never skipped. `downloader.py` sets a yt-dlp `match_filter` (new `_match_filter()`) that applies only to entries of a list, which carry a `playlist_index`. `--sabr` runs are unchanged.
+- **`--max-videos N` counts only finished videos.** The new `_choose_videos()` lists the channel first (`process=False`, so only the pages needed are read), picks the first N finished videos at each level of the list with `_pick_videos()`, and sets `playlistend` to the furthest position needed. The filter skips any other entry, because `playlistend` applies to every level, so another tab could reach further than needed. If the listing fails, the run warns and uses the first N entries as before.
+- README "Live chat download progress": what each part of yt-dlp's live chat progress line means (`frag N` is batches so far; the time is time spent, not time left; `0.00B/s` doesn't apply), why a chat can take many minutes or last until a live stream ends (there is no timeout), how to tell working from stalled, and how to stop early and convert the `.live_chat.json.part` left behind. Docs only, no behaviour change.
+
 ## [3.0.0] - 2026-12-15
 
 ### Changed
