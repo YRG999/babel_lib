@@ -13,7 +13,7 @@ Documentation, reference notes, and session summaries.
 
 ### `claude_summaries/`
 
-End-of-session summaries of work done with Claude Code. One file per day; new sessions append a numbered section to the existing file for that date.
+End-of-session summaries of work done with Claude Code, one file per day. This folder is an archive: new sessions no longer add summaries here.
 
 This table is a scan list: each row names the topics only. The detail is in the summary file, so search the folder to find a specific option, error or fix.
 
