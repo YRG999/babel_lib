@@ -55,6 +55,7 @@ def _archive_channel(url: str, cookies: bool) -> str:
     Kick URLs and YouTube @handle URLs hold the channel name. For any other
     YouTube URL (watch?v=, youtu.be, playlist, /channel/ID) yt-dlp looks up
     the channel's @handle, which takes a few seconds; "youtube_other" if that fails.
+    A BitChute video URL is looked up the same way ("bitchute_other" if that fails).
     """
     m = re.search(r"kick\.com/([^/?#]+)", url)
     if m:
@@ -65,6 +66,8 @@ def _archive_channel(url: str, cookies: bool) -> str:
     m = re.search(r"youtube\.com/@([^/?#]+)", url)
     if m:
         return f"youtube_{m.group(1)}"
+    # A BitChute video URL: look its channel up, like a YouTube one.
+    site = "bitchute" if re.search(r"bitchute\.com/", url, re.IGNORECASE) else "youtube"
 
     click.echo("Looking up the channel name for the download archive...")
     opts: Dict[str, Any] = {'quiet': True, 'no_warnings': True,
@@ -87,12 +90,17 @@ def _archive_channel(url: str, cookies: bool) -> str:
         reason = re.sub(r"^ERROR:\s*(\[[^\]]*\]\s*[^:\s]+:\s*)?", "", reason)
     else:
         reason = "no channel name in the page"
-    # uploader_id is the @handle, the same name a youtube.com/@handle URL gives.
-    channel = (info.get('uploader_id') or info.get('channel_id') or '').lstrip('@')
+    if site == "bitchute":
+        # BitChute's channel_id is the name in bitchute.com/channel/<name>/, so a
+        # video shares its channel's archive; its uploader_id is a profile ID.
+        channel = info.get('channel_id') or ''
+    else:
+        # uploader_id is the @handle, the same name a youtube.com/@handle URL gives.
+        channel = (info.get('uploader_id') or info.get('channel_id') or '').lstrip('@')
     if not channel:
-        click.echo(f"  Couldn't find the channel ({reason}); using youtube_other.")
-        return "youtube_other"
-    return f"youtube_{channel}"
+        click.echo(f"  Couldn't find the channel ({reason}); using {site}_other.")
+        return f"{site}_other"
+    return f"{site}_{channel}"
 
 
 def _default_archive_name(url: str, cookies: bool, mode: Optional[str]) -> str:

@@ -1,6 +1,48 @@
+import re
 import shutil
+import time
 from typing import Any, Dict, List, Optional, Set, Tuple, cast
 from yt_dlp import YoutubeDL
+
+
+# Pauses for BitChute, which stops answering connections from an address that
+# sends too many requests in a short time: after a 24-video channel run its API
+# server (api.bitchute.com) ignored most connections for well over 5 minutes.
+# yt-dlp option names; values in seconds.
+BITCHUTE_PAUSES = {
+    'sleep_interval_requests': 1,  # before each page or API request
+    'sleep_interval': 5,           # before each video download, a random time
+    'max_sleep_interval': 15,      # between these two
+}
+
+# Waits before each new try of a URL whose download failed with a timeout, in
+# seconds. Covers a site that is slow for a moment; a rate limit that lasts
+# longer still needs a break of an hour or more.
+TIMEOUT_RETRY_WAITS = (30, 90)
+
+
+def _is_bitchute_url(url: str) -> bool:
+    return bool(re.search(r"(?:^|[/.])bitchute\.com/", url, re.IGNORECASE))
+
+
+def _is_youtube_url(url: str) -> bool:
+    return bool(re.search(r"(?:^|[/.])(?:youtube\.com|youtu\.be)/", url, re.IGNORECASE))
+
+
+class _ErrorRecordingYoutubeDL(YoutubeDL):
+    """A YoutubeDL that keeps the error messages it reports, to tell a timeout apart.
+
+    With 'ignoreerrors', download() only returns a non-zero code; the reason
+    is in the messages passed to report_error().
+    """
+
+    def __init__(self, *args, **kwargs):
+        self.errors: List[str] = []
+        super().__init__(*args, **kwargs)
+
+    def report_error(self, message, *args, **kwargs):
+        self.errors.append(str(message))
+        return super().report_error(message, *args, **kwargs)
 
 
 def _read_archive_ids(path: str) -> Set[str]:
@@ -163,6 +205,8 @@ class YouTubeDownloader:
         # yt-dlp YouTube extractor arguments for comments ('max_comments',
         # 'comment_sort'), built by main.py. None or empty: yt-dlp's defaults.
         self.comment_args = comment_args
+        # Set by the match filter when the URL being downloaded is a list.
+        self._saw_list_entry = False
 
     def _progress_hook(self, d):
         if d['status'] == 'finished':
@@ -231,6 +275,10 @@ class YouTubeDownloader:
         def match(info, *, incomplete=False):
             if info.get('playlist_index') is None:
                 return None
+            # Read by _download_url: a URL that gave list entries is a
+            # channel or playlist, which is retried only when an archive
+            # skips the videos already saved.
+            self._saw_list_entry = True
             title = info.get('title') or info.get('id') or 'entry'
             reason = SKIPPED_LIVE_STATUS.get(info.get('live_status'))
             if reason:
@@ -252,6 +300,12 @@ class YouTubeDownloader:
         }
         if self.use_cookies:
             base_opts['cookiesfrombrowser'] = ('firefox',)
+        if any(_is_bitchute_url(url) for url in urls):
+            print(f"BitChute: pausing {BITCHUTE_PAUSES['sleep_interval_requests']} s between "
+                  f"requests and {BITCHUTE_PAUSES['sleep_interval']}-"
+                  f"{BITCHUTE_PAUSES['max_sleep_interval']} s before each video, "
+                  "so the site doesn't limit requests from your address.")
+            base_opts.update(BITCHUTE_PAUSES)
         chosen: Optional[Set[str]] = None
         if self.max_videos:
             # Channel/playlist URLs: only the first N finished videos (newest
@@ -346,18 +400,51 @@ class YouTubeDownloader:
 
         try:
             for ydl_opts in passes:
-                with YoutubeDL(cast(Any, ydl_opts)) as ydl:
-                    for url in urls:
-                        print(f"Processing: {url}")
-                        if ydl.download([url]) != 0:
-                            print(f"Warning: yt-dlp reported errors for {url} — see output above.")
-                            if not self.use_cookies:
-                                print(
-                                    'Hint: if the error says "Sign in to confirm your age" '
-                                    "(or the video is members-only/private), re-run with "
-                                    "--cookies while logged in to YouTube in Firefox."
-                                )
+                for url in urls:
+                    self._download_url(ydl_opts, url)
             return self.filenames
         except Exception as e:
             print(f"Error: {e}")
             return []
+
+    def _download_url(self, ydl_opts: dict, url: str) -> None:
+        """Run one pass for one URL, trying again after a timeout.
+
+        A single video is tried again whole. A channel or playlist is tried
+        again only when this pass writes the archive file, so the videos it
+        already saved are skipped; otherwise a new try would download them all
+        a second time.
+        """
+        waits = list(TIMEOUT_RETRY_WAITS)
+        while True:
+            self._saw_list_entry = False
+            with _ErrorRecordingYoutubeDL(cast(Any, ydl_opts)) as ydl:
+                print(f"Processing: {url}")
+                if ydl.download([url]) == 0:
+                    return
+                errors = ydl.errors
+            timed_out = any('timed out' in e.lower() for e in errors)
+            # A str is the archive file; the metadata pass gets a read-only set.
+            resumable = isinstance(ydl_opts.get('download_archive'), str)
+            if timed_out and waits and (resumable or not self._saw_list_entry):
+                wait = waits.pop(0)
+                print(f"A connection timed out. Trying {url} again in {wait} s...")
+                time.sleep(wait)
+                continue
+            break
+        print(f"Warning: yt-dlp reported errors for {url} — see output above.")
+        if timed_out:
+            print(
+                "Hint: a connection timed out. If it keeps happening, the site may be "
+                "limiting requests from your address: wait an hour or more, then "
+                "download fewer videos at a time (--max-videos)."
+            )
+            if self._saw_list_entry and not resumable:
+                print("  It wasn't tried again, because without the download archive "
+                      "(--no-archive) a new try would download every video again.")
+        elif _is_youtube_url(url) and not self.use_cookies:
+            print(
+                'Hint: if the error says "Sign in to confirm your age" '
+                "(or the video is members-only/private), re-run with "
+                "--cookies while logged in to YouTube in Firefox."
+            )

@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.3.0] - 2026-12-24
+
+### Added
+
+- **A download that fails with a connection timeout is tried again,** in 30 s and then 90 s (`TIMEOUT_RETRY_WAITS` in `downloader.py`). A channel or playlist is tried again only when the pass writes the archive file, so saved videos are skipped. `_ErrorRecordingYoutubeDL` keeps yt-dlp's error messages to tell a timeout apart. Prompted by BitChute dropping connections after a 24-video run: `_doc/programming_notes.md` → "BitChute timeouts".
+- **BitChute downloads pause:** 1 s before each request and 5–15 s before each video (`BITCHUTE_PAUSES`: yt-dlp's `sleep_interval_requests`, `sleep_interval`, `max_sleep_interval`).
+
+### Changed
+
+- **The hint after a failed download fits the error:** a timeout gets advice to wait and download fewer videos at a time, and the `--cookies` hint appears only for YouTube URLs.
+
+### Fixed
+
+- **A BitChute video URL's default archive is its channel's,** `bitchute_<channel>.txt` (from `channel_id`), not `youtube_other.txt` or `youtube_<profile ID>.txt`.
+
 ## [3.2.0] - 2026-12-24
 
 ### Added

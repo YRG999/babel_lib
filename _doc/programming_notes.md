@@ -2,6 +2,7 @@
 
 *Troubleshooting log — add new entries here when you encounter and solve a specific problem. Include: date, problem, cause, fix, and references, plus an "In plain English" subsection explaining it without jargon. For reference tables, API links, and conceptual notes organized by topic, use [programming_reference.md](programming_reference.md).*
 
+- [BitChute "Connection to api.bitchute.com timed out": the site limits requests](#bitchute-connection-to-apibitchutecom-timed-out-the-site-limits-requests)
 - [Kick channel run: "14 of 24 VOD(s) downloaded" but 24 folders](#kick-channel-run-14-of-24-vods-downloaded-but-24-folders)
 - [captions.py: the capture never stopped after the stream ended](#captionspy-the-capture-never-stopped-after-the-stream-ended)
 - [captions.py: caption lines written several times](#captionspy-caption-lines-written-several-times)
@@ -32,6 +33,39 @@
 - [VS Code black screen UI](#vs-code-black-screen-ui)
 - [Update GitHub CLI passphrase & add once](#update-github-cli-passphrase--add-once)
 - [yt-dlp downloading audio-only webm](#yt-dlp-downloading-audio-only-webm)
+
+## BitChute "Connection to api.bitchute.com timed out": the site limits requests
+
+- *Thu, Dec 24, 2026*
+
+**Problem:** after a BitChute channel download of 24 videos, single video downloads (`main.py "https://www.bitchute.com/video/<video ID>/"`) failed, three times over five minutes. The video pass ended with `ERROR: [BitChute] <video ID>: Unable to download media API JSON: … 'Connection to api.bitchute.com timed out. (connect timeout=20.0)'`. The metadata pass a moment later sometimes got through, leaving a description and `.info.json` but no video, and the run printed `Warning: no video file was saved`.
+
+**Cause:** BitChute limits requests from one address by ignoring some of its connections to `api.bitchute.com` instead of answering with an error. yt-dlp's BitChute extractor calls that API three times for every video, in each pass. Timed with `curl` from the same Mac:
+
+| Server | Result |
+| --- | --- |
+| `api.bitchute.com` | Some tries got no connection within 30 s; others connected after exactly 15 s, and a few at once |
+| `www.bitchute.com` (the website) | Connected at once |
+
+The 15 s is macOS's connection retry schedule (new tries after 1, 2, 4 and 8 s): the server dropped the first tries and answered a later one. IPv6 and IPv4 behaved the same, so it wasn't a slow IPv6 fallback. Two things made it worse:
+
+- **Nothing retried.** The BitChute extractor doesn't use yt-dlp's `extractor_retries` (only the media download has `retries`), so one dropped connection lost the whole video pass.
+- **Channel runs had no pauses.** Every video's requests went out back to back.
+
+**Fix (youtube-downloader-app 3.3.0, `downloader.py`):**
+
+- **Pauses for BitChute URLs** (`BITCHUTE_PAUSES`): yt-dlp's `sleep_interval_requests` of 1 s before each request, and `sleep_interval`/`max_sleep_interval` of 5–15 s before each video download.
+- **A new try after a timeout, for any site** (`_download_url()`, waits in `TIMEOUT_RETRY_WAITS`: 30 s, then 90 s). `_ErrorRecordingYoutubeDL` overrides `report_error()` to keep each error message, because with `ignoreerrors` `download()` returns only a code. A channel or playlist is tried again only when the pass writes the archive file, so videos already saved are skipped. The match filter records whether the URL gave list entries.
+- **The hints after a failure fit the error.** A timeout gets advice to wait and download fewer videos; the `--cookies` hint appears only for a YouTube URL.
+- `main.py`: a BitChute video URL's default archive is now `bitchute_<channel>.txt` (from the video's `channel_id`), not `youtube_other.txt`.
+
+User guide: [youtube-downloader-app README → "BitChute and other sites"](../youtube-downloader-app/README.md#bitchute-and-other-sites).
+
+**How it was checked:** `_download_url()` was run with yt-dlp's `download()` replaced by a stand-in that fails with a timeout. A video was tried 3 times, a channel with an archive file 3 times, and a channel without one, or with the metadata pass's read-only set, once; a YouTube error that isn't a timeout was tried once and got the cookies hint. A real connection to an address that never answers (`socket_timeout` 2 s) confirmed the captured message contains `timed out`. A real download couldn't be tested while the limit lasted.
+
+### In plain English (BitChute timeouts)
+
+Picture a shop counter where the clerk, after one customer has asked for 24 things in a row, starts pretending not to hear them. The customer isn't told "come back later"; their questions just go unanswered, and now and then one gets a reply. The program used to ask once, give up and go home empty-handed. Now it pauses politely between questions on BitChute, so the clerk is less likely to start ignoring it. If a question goes unanswered, it waits half a minute and asks again, then a minute and a half. If the clerk is still ignoring it after that, only a longer break helps, and the program now says so.
 
 ## Kick channel run: "14 of 24 VOD(s) downloaded" but 24 folders
 
