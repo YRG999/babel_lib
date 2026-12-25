@@ -3,6 +3,7 @@ import shutil
 import time
 from typing import Any, Dict, List, Optional, Set, Tuple, cast
 from yt_dlp import YoutubeDL
+from yt_dlp.utils import make_archive_id
 
 
 # Pauses for BitChute, which stops answering connections from an address that
@@ -152,12 +153,28 @@ def _resolve(ydl: YoutubeDL, url: str, ie_key: Optional[str] = None) -> dict:
     return cast(dict, info)
 
 
-def _pick_videos(ydl: YoutubeDL, playlist: dict, limit: int, chosen: Set[str]) -> int:
+def _archive_key(entry: dict) -> Optional[str]:
+    """The download archive line for a playlist entry, e.g. "youtube abc123".
+
+    yt-dlp's own format (make_archive_id), from the extractor that will
+    download the entry, so it matches what the archive file records.
+    """
+    extractor = entry.get('ie_key') or entry.get('extractor_key')
+    if not extractor or not entry.get('id'):
+        return None
+    return make_archive_id(extractor, entry['id'])
+
+
+def _pick_videos(ydl: YoutubeDL, playlist: dict, limit: int, chosen: Set[str],
+                 archived: Set[str], counts: Dict[str, int]) -> int:
     """Choose the first `limit` finished videos at each level of a playlist.
 
     Follows yt-dlp's 'playlistend' (the first `limit` entries of each
     playlist, and of a channel's tabs), except that live and scheduled
-    streams don't count. Adds the chosen video IDs to `chosen` and returns
+    streams don't count, and neither do videos already in the download
+    archive (`archived`, its lines): those are skipped, so `limit` is the
+    number of videos the run downloads. Adds the chosen video IDs to
+    `chosen`, counts the archived ones in counts['archived'], and returns
     the largest entry position used at any level, for 'playlistend'.
     """
     taken = last = deepest = 0
@@ -170,8 +187,12 @@ def _pick_videos(ydl: YoutubeDL, playlist: dict, limit: int, chosen: Set[str]) -
             sub = entry if entry.get('_type') in PLAYLIST_TYPES else _resolve(
                 ydl, entry['url'], entry.get('ie_key'))
             if sub.get('_type') in PLAYLIST_TYPES:
-                deepest = max(deepest, _pick_videos(ydl, sub, limit, chosen))
+                deepest = max(deepest, _pick_videos(ydl, sub, limit, chosen,
+                                                    archived, counts))
         elif entry.get('live_status') in SKIPPED_LIVE_STATUS:
+            continue
+        elif _archive_key(entry) in archived:
+            counts['archived'] = counts.get('archived', 0) + 1
             continue
         elif entry.get('id'):
             chosen.add(entry['id'])
@@ -234,18 +255,26 @@ class YouTubeDownloader:
         """For --max-videos: the video IDs to download and the 'playlistend' to use.
 
         Lists each channel/playlist without downloading and picks its first
-        N finished videos, so a live or scheduled stream doesn't take one of
-        the N places (as in a Kick channel download). Returns (None, N) when
-        no URL is a playlist, or when the listing fails: then the plain
-        first N entries are used, as before.
+        N finished videos not yet in the download archive, so neither a live
+        or scheduled stream nor a video saved before takes one of the N
+        places (as in a Kick channel download). Returns (None, N) when no URL
+        is a playlist, or when the listing fails: then the plain first N
+        entries are used, as before.
         """
         limit = cast(int, self.max_videos)
         opts: Dict[str, Any] = {'quiet': True, 'no_warnings': True,
                                 'remote_components': ['ejs:github']}
         if self.use_cookies:
             opts['cookiesfrombrowser'] = ('firefox',)
-        print(f"Listing the newest {limit} video(s); live and scheduled streams don't count...")
+        if any(_is_bitchute_url(url) for url in urls):
+            # Listing a channel past many archived videos reads many pages.
+            opts['sleep_interval_requests'] = BITCHUTE_PAUSES['sleep_interval_requests']
+        # The archive this run reads; with --no-archive, nothing is skipped.
+        archived = _read_archive_ids(self.archive) if self.archive else set()
+        print(f"Listing the newest {limit} video(s) to download; live and scheduled "
+              "streams and videos already in the archive don't count...")
         chosen: Set[str] = set()
+        counts: Dict[str, int] = {}
         deepest = 0
         any_playlist = False
         try:
@@ -254,13 +283,20 @@ class YouTubeDownloader:
                     info = _resolve(ydl, url)
                     if info.get('_type') in PLAYLIST_TYPES:
                         any_playlist = True
-                        deepest = max(deepest, _pick_videos(ydl, info, limit, chosen))
+                        deepest = max(deepest, _pick_videos(ydl, info, limit, chosen,
+                                                            archived, counts))
         except Exception as e:
             print(f"Warning: couldn't list the videos first ({e}); "
-                  f"using the first {limit} entries, which may include a live or scheduled stream.")
+                  f"using the first {limit} entries, which may include a live or "
+                  "scheduled stream or videos already in the archive.")
             return None, limit
         if not any_playlist:
             return None, limit
+        if counts.get('archived'):
+            print(f"  Passed over {counts['archived']} video(s) already in the archive.")
+        if not chosen:
+            print("  No video left to download: every finished video listed is "
+                  "already in the archive.")
         return chosen, deepest or limit
 
     def _match_filter(self, chosen: Optional[Set[str]]):

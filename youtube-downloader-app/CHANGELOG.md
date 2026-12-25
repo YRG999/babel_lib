@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.0] - 2026-12-24
+
+### Changed
+
+- **`--max-videos N` counts only videos the run downloads.** Videos already in the download archive are passed over, like live and scheduled streams, so a rerun of `--max-videos 5` gets the next 5 instead of skipping the 5 it already has. `_pick_videos()` matches entries to archive lines with yt-dlp's `make_archive_id()`. The run prints how many archived videos it passed over, or `No video left to download` when all are archived. The listing pauses between BitChute requests too. Kick channel downloads already worked this way. Not in `--sabr` runs.
+
 ## [3.3.0] - 2026-12-24
 
 ### Added

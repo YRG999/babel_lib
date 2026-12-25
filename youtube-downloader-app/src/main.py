@@ -351,9 +351,10 @@ def _fallback_kick_live(url: str, out: str) -> bool:
               help='Shorthand for --sabr --comments-only: fetch only comments via the '
                    'SABR dev build in venv-sabr.')
 @click.option('--max-videos', type=click.IntRange(min=1), default=None,
-              help='(YouTube channel/playlist, Kick channel /videos page) Only process '
-                   'the first N entries (for a channel, the N newest). A Kick stream '
-                   'that is live now is never counted.')
+              help='(YouTube or BitChute channel/playlist, Kick channel /videos page) '
+                   'Download N videos: for a channel, the N newest not yet in the '
+                   'download archive. Videos in the archive, and streams that are '
+                   'live now or scheduled, are never counted.')
 @click.option('--archive-name', 'archive', type=click.Path(dir_okay=False), default=None,
               help='(YouTube, Kick VOD or channel) Download archive file to use instead '
                    'of the default. Every download keeps an archive: videos already '

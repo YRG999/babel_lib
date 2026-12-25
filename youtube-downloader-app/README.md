@@ -108,7 +108,7 @@ python src/main.py [OPTIONS] "URL"
 | `--chat-delay N` | (Kick VOD or channel) Milliseconds between chat API requests (default: 300, min: 100) |
 | `--sabr` | (YouTube full-download or `--comments-only` mode) **Not needed since yt-dlp 2026.08.19, kept as a fallback.** Download via the SABR dev build of yt-dlp in `venv-sabr` — only if a regular download 403s or dies after a few hundred KB again. Slower (YouTube paces delivery) and briefly opens a minimized Chrome window. Status and setup: see [SABR downloads](#sabr-downloads---sabr) |
 | `--sabr-comments-only` | Shorthand for `--sabr --comments-only`: fetch comments only via `venv-sabr` (same fallback status as `--sabr`) |
-| `--max-videos N` | (YouTube channel/playlist URLs, Kick channel `/videos` page) Only process the first N entries — for a channel, the N newest. See [Limiting and resuming a channel download](#limiting-and-resuming-a-channel-download) and [Kick channel: newest VODs](#kick-channel-newest-vods) |
+| `--max-videos N` | (YouTube or BitChute channel/playlist URLs, Kick channel `/videos` page) Download N videos — for a channel, the N newest not yet in the download archive. See [Limiting and resuming a channel download](#limiting-and-resuming-a-channel-download) and [Kick channel: newest VODs](#kick-channel-newest-vods) |
 | `--archive-name FILE` | (YouTube, Kick VOD or channel) Use `FILE` as the download archive instead of the default one. See [Where archive files are kept](#where-archive-files-are-kept) |
 | `--no-archive` | Keep no download archive for this run: download videos even if an archive lists them, and record nothing. See [Limiting and resuming a channel download](#limiting-and-resuming-a-channel-download) |
 | `--max-comments N` | (With `--comments` / `--comments-only`) Fetch at most N comments in total, replies included. See [Limiting comments](#limiting-comments) |
@@ -322,11 +322,11 @@ All videos go into one `outputN/` folder, and a failed video (members-only, age-
 
 Two options change what a run downloads:
 
-- **`--max-videos N`** processes only the first N entries of the list — for a channel tab, the N newest videos. Live and scheduled streams don't count: the program first lists the channel (`Listing the newest N video(s)…`, a few seconds) and picks the N newest finished videos, so `--max-videos 2` gets 2 videos even when the newest entry is a scheduled stream. If that listing fails, it warns and takes the first N entries as before, skipping any live or scheduled ones among them.
+- **`--max-videos N`** downloads N videos — for a channel tab, the N newest you don't have yet. **Videos already in the archive don't count** (since version 3.4.0): with the 10 newest archived, `--max-videos 5` gets the 11th to 15th newest, and the run prints `Passed over 10 video(s) already in the archive.` Live and scheduled streams don't count either. The program first lists the channel (`Listing the newest N video(s) to download…`, a few seconds, longer when it has to pass over many archived videos) and picks the N newest finished videos not in the archive. If every listed video is archived, it says `No video left to download`. If the listing fails, it warns and takes the first N entries, skipping any live, scheduled or archived ones among them, so fewer than N may download. With `--no-archive` nothing is passed over. Not in `--sabr` runs, which take the first N entries.
 - **`--no-archive`** ignores the archive for this run: everything is downloaded, even videos downloaded before, and nothing is recorded. Use it to download a video a second time.
 
 ```zsh
-# The 10 newest videos; a later run only fetches new uploads
+# The 10 newest videos; running it again gets the next 10 you don't have
 python src/main.py --max-videos 10 "https://www.youtube.com/@ChannelName/videos"
 
 # The same video again, although the archive lists it
@@ -338,7 +338,7 @@ Notes:
 - **Use a tab URL with `--max-videos`.** The limit applies at every level of the list, and a bare channel URL is a list of tabs: `--max-videos 1` gets only the first tab's newest video, while `--max-videos 3` gets up to 3 videos from each of up to 3 tabs.
 - **Each mode has its own archive file.** `--metadata-only`, `--transcript-only` and `--comments-only` also record the videos they process, so sharing an archive with a full download would make that full download skip those videos. The default names keep them apart; with `--archive-name`, give each mode its own file.
 - **A rerun with nothing new** prints `No new video saved in outputN` for a channel (the folder holds only the channel's own `.info.json` and `.description`). For a single video it prints `Nothing new to download` and removes the empty `outputN/` folder. Both are expected when every video is already in the archive.
-- The archive also works with `--sabr` and `--sabr-comments-only`, and for Kick VODs and channels. A Kick live stream keeps no archive, and `--archive-name` or `--no-archive` with one is rejected. `--max-videos` works only for YouTube lists and a Kick channel's `/videos` page.
+- The archive also works with `--sabr` and `--sabr-comments-only`, and for Kick VODs and channels. A Kick live stream keeps no archive, and `--archive-name` or `--no-archive` with one is rejected. `--max-videos` works only for YouTube and BitChute lists and a Kick channel's `/videos` page.
 
 #### Where archive files are kept
 
@@ -573,7 +573,7 @@ python src/main.py --max-videos 5 "https://kick.com/username/videos"
 python src/main.py --max-videos 3 --chat-only "https://kick.com/username/videos"
 ```
 
-- **`--max-videos N`** takes any number: the N newest VODs. Without it, every VOD Kick still lists is downloaded. If N is larger than the list, the run says how many there are and downloads them all.
+- **`--max-videos N`** takes any number: the N newest VODs not yet in the archive, which are passed over without being counted. Without it, every VOD Kick still lists is downloaded. If N is larger than the list, the run says how many there are and downloads them all.
 - **A stream that is live now is skipped.** It has no finished VOD yet, so it isn't counted: `--max-videos 5` means 5 finished VODs. To record the live stream, see [Live streams](#live-streams--mainpy).
 - **About 30 days only.** Kick's channel list holds roughly the last 30 days of VODs, in one response, so older VODs can't be reached this way.
 - **Chat takes time.** Chat is fetched in 5-second windows with a pause between requests, so a 12-hour VOD takes 35+ minutes and a 24-hour one well over an hour. Each VOD prints its minimum time before chat starts. Use `--video-only` to skip chat.
