@@ -1,3 +1,4 @@
+import random
 import re
 import shutil
 import time
@@ -9,11 +10,16 @@ from yt_dlp.utils import make_archive_id
 # Pauses for BitChute, which stops answering connections from an address that
 # sends too many requests in a short time: after a 24-video channel run its API
 # server (api.bitchute.com) ignored most connections for well over 5 minutes.
-# yt-dlp option names; values in seconds.
+# Values in seconds.
 BITCHUTE_PAUSES = {
-    'sleep_interval_requests': 1,  # before each page or API request
-    'sleep_interval': 5,           # before each video download, a random time
-    'max_sleep_interval': 15,      # between these two
+    # yt-dlp's own option: before each page or API request.
+    'sleep_interval_requests': 1,
+    # Ours, a random time in this range before each channel/playlist video
+    # after the first is looked up (see _match_filter). Not yt-dlp's
+    # 'sleep_interval': that waits just before the file download, after the
+    # video's API requests, so a video whose requests time out gets no pause
+    # and the metadata pass (no file download) gets none at all.
+    'between_videos': (5, 15),
 }
 
 # Waits before each new try of a URL whose download failed with a timeout, in
@@ -174,7 +180,8 @@ def _pick_videos(ydl: YoutubeDL, playlist: dict, limit: int, chosen: Set[str],
     streams don't count, and neither do videos already in the download
     archive (`archived`, its lines): those are skipped, so `limit` is the
     number of videos the run downloads. Adds the chosen video IDs to
-    `chosen`, counts the archived ones in counts['archived'], and returns
+    `chosen`, counts the archived ones in counts['archived'] and the live
+    and scheduled ones in counts['live'], and returns
     the largest entry position used at any level, for 'playlistend'.
     """
     taken = last = deepest = 0
@@ -190,6 +197,7 @@ def _pick_videos(ydl: YoutubeDL, playlist: dict, limit: int, chosen: Set[str],
                 deepest = max(deepest, _pick_videos(ydl, sub, limit, chosen,
                                                     archived, counts))
         elif entry.get('live_status') in SKIPPED_LIVE_STATUS:
+            counts['live'] = counts.get('live', 0) + 1
             continue
         elif _archive_key(entry) in archived:
             counts['archived'] = counts.get('archived', 0) + 1
@@ -201,6 +209,28 @@ def _pick_videos(ydl: YoutubeDL, playlist: dict, limit: int, chosen: Set[str],
         if taken >= limit:
             break  # stop before the next entry, which could cost another page request
     return max(last, deepest)
+
+
+def _max_videos_summary(limit: int, n_chosen: int, deepest: int,
+                        counts: Dict[str, int]) -> str:
+    """The line printed after listing for --max-videos, before the downloads.
+
+    yt-dlp numbers its "[download] Downloading item N of M" lines against
+    'playlistend' (`deepest`), the furthest entry position the listing had
+    to reach. With archived or live entries passed over, M is larger than
+    --max-videos, which reads as if the limit were ignored; this says why.
+    """
+    line = f"  --max-videos {limit}: downloading {n_chosen} new video(s)."
+    if deepest <= n_chosen:
+        return line
+    skipped = []
+    if counts.get('archived'):
+        skipped.append(f"{counts['archived']} already in the archive")
+    if counts.get('live'):
+        skipped.append(f"{counts['live']} live or scheduled")
+    why = " and ".join(skipped) if skipped else "the others"
+    return (f'{line} yt-dlp will show "item N of {deepest}" because it looks '
+            f"through the newest {deepest} entries to find them; {why} are skipped.")
 
 
 class YouTubeDownloader:
@@ -228,6 +258,9 @@ class YouTubeDownloader:
         self.comment_args = comment_args
         # Set by the match filter when the URL being downloaded is a list.
         self._saw_list_entry = False
+        # Set by the match filter once a BitChute list entry has been let
+        # through, so every later one (in either pass) waits first.
+        self._bitchute_entry_seen = False
 
     def _progress_hook(self, d):
         if d['status'] == 'finished':
@@ -297,9 +330,11 @@ class YouTubeDownloader:
         if not chosen:
             print("  No video left to download: every finished video listed is "
                   "already in the archive.")
+        else:
+            print(_max_videos_summary(limit, len(chosen), deepest, counts))
         return chosen, deepest or limit
 
-    def _match_filter(self, chosen: Optional[Set[str]]):
+    def _match_filter(self, chosen: Optional[Set[str]], bitchute: bool = False):
         """A yt-dlp match_filter that skips live and scheduled channel/playlist entries.
 
         Only entries of a channel or playlist are filtered (they carry a
@@ -307,6 +342,12 @@ class YouTubeDownloader:
         state, so a live stream can still be saved on purpose. With
         --max-videos, entries not in `chosen` are skipped too: 'playlistend'
         applies to every level, so another tab can reach further than needed.
+
+        With `bitchute`, it also waits BITCHUTE_PAUSES['between_videos']
+        before each entry it lets through, except the first of the run. yt-dlp
+        calls it with incomplete=True after the archive check and just before
+        looking the entry up, so the pause comes before the video's API
+        requests, in both passes, and archived videos cost none.
         """
         def match(info, *, incomplete=False):
             if info.get('playlist_index') is None:
@@ -321,6 +362,12 @@ class YouTubeDownloader:
                 return f'Skipping "{title}": {reason}'
             if chosen is not None and info.get('id') not in chosen:
                 return f'Skipping "{title}": beyond --max-videos {self.max_videos}'
+            if bitchute and incomplete:
+                if self._bitchute_entry_seen:
+                    wait = random.uniform(*BITCHUTE_PAUSES['between_videos'])
+                    print(f"BitChute: pausing {wait:.1f} s before the next video...")
+                    time.sleep(wait)
+                self._bitchute_entry_seen = True
             return None
         return match
 
@@ -336,12 +383,13 @@ class YouTubeDownloader:
         }
         if self.use_cookies:
             base_opts['cookiesfrombrowser'] = ('firefox',)
-        if any(_is_bitchute_url(url) for url in urls):
+        bitchute = any(_is_bitchute_url(url) for url in urls)
+        if bitchute:
+            low, high = BITCHUTE_PAUSES['between_videos']
             print(f"BitChute: pausing {BITCHUTE_PAUSES['sleep_interval_requests']} s between "
-                  f"requests and {BITCHUTE_PAUSES['sleep_interval']}-"
-                  f"{BITCHUTE_PAUSES['max_sleep_interval']} s before each video, "
-                  "so the site doesn't limit requests from your address.")
-            base_opts.update(BITCHUTE_PAUSES)
+                  f"requests and {low}-{high} s between the videos of a channel or "
+                  "playlist, so the site doesn't limit requests from your address.")
+            base_opts['sleep_interval_requests'] = BITCHUTE_PAUSES['sleep_interval_requests']
         chosen: Optional[Set[str]] = None
         if self.max_videos:
             # Channel/playlist URLs: only the first N finished videos (newest
@@ -349,7 +397,7 @@ class YouTubeDownloader:
             # would abort the loop below and skip the metadata pass.
             # 'playlistend' and the chosen IDs give both passes the same videos.
             chosen, base_opts['playlistend'] = self._choose_videos(urls)
-        base_opts['match_filter'] = self._match_filter(chosen)
+        base_opts['match_filter'] = self._match_filter(chosen, bitchute)
 
         # Base for passes that write files but no media. Don't pin a format:
         # YouTube's current clients offer no combined audio+video format, so
@@ -476,8 +524,17 @@ class YouTubeDownloader:
                 "download fewer videos at a time (--max-videos)."
             )
             if self._saw_list_entry and not resumable:
-                print("  It wasn't tried again, because without the download archive "
-                      "(--no-archive) a new try would download every video again.")
+                if ydl_opts.get('download_archive') is None:
+                    print("  It wasn't tried again, because without the download archive "
+                          "(--no-archive) a new try would download every video again.")
+                else:
+                    # The metadata pass: its archive is a read-only set, so a
+                    # new try couldn't skip the videos it already covered.
+                    print("  The metadata pass wasn't tried again, because a new try "
+                          "would fetch the details of every video again. Videos the "
+                          "first pass saved are in the archive; a video's missing "
+                          "description or .info.json can be fetched by running its "
+                          "own URL with --metadata-only.")
         elif _is_youtube_url(url) and not self.use_cookies:
             print(
                 'Hint: if the error says "Sign in to confirm your age" '

@@ -61,11 +61,15 @@ The 15 s is macOS's connection retry schedule (new tries after 1, 2, 4 and 8 s):
 
 User guide: [youtube-downloader-app README → "BitChute and other sites"](../youtube-downloader-app/README.md#bitchute-and-other-sites).
 
+**Follow-up (3.4.1): the 5–15 s pause was in the wrong place.** On the next channel run (`--max-videos 5`) only the video that got saved had a pause in front of it, and most of the others timed out. yt-dlp waits for `sleep_interval` in `FileDownloader.download()`, just before it fetches the media file. By then the video's three API requests have already been made. So a video whose API requests timed out never reached the pause, and the next video's requests followed 1 s later. The metadata pass (`skip_download`) never fetches a file, so it never paused at all. The pause now lives in the `match_filter`, which yt-dlp calls with `incomplete=True` for each list entry after the archive check and before looking the entry up (`YoutubeDL.__process_playlist`). It waits `BITCHUTE_PAUSES['between_videos']` (5–15 s) before every entry it lets through except the first of the run, in both passes. `sleep_interval`/`max_sleep_interval` are no longer set. The same run printed the `--no-archive` hint although it had an archive, because the timeout was in the metadata pass, whose archive is a read-only set. That pass now gets its own hint.
+
 **How it was checked:** `_download_url()` was run with yt-dlp's `download()` replaced by a stand-in that fails with a timeout. A video was tried 3 times, a channel with an archive file 3 times, and a channel without one, or with the metadata pass's read-only set, once; a YouTube error that isn't a timeout was tried once and got the cookies hint. A real connection to an address that never answers (`socket_timeout` 2 s) confirmed the captured message contains `timed out`. A real download couldn't be tested while the limit lasted.
 
 ### In plain English (BitChute timeouts)
 
 Picture a shop counter where the clerk, after one customer has asked for 24 things in a row, starts pretending not to hear them. The customer isn't told "come back later"; their questions just go unanswered, and now and then one gets a reply. The program used to ask once, give up and go home empty-handed. Now it pauses politely between questions on BitChute, so the clerk is less likely to start ignoring it. If a question goes unanswered, it waits half a minute and asks again, then a minute and a half. If the clerk is still ignoring it after that, only a longer break helps, and the program now says so.
+
+The first version of the pause had a flaw. The program paused only just before carrying an item out of the shop, after it had already asked the clerk about it. When a question went unanswered, nothing was carried out, so there was no pause, and the next question came straight away. The second trip, which only collects the paperwork, never carries anything out, so it never paused either. Now the program pauses before each new question, whatever happened with the one before.
 
 ## Kick channel run: "14 of 24 VOD(s) downloaded" but 24 folders
 

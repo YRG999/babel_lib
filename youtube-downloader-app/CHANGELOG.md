@@ -5,6 +5,14 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.4.1] - 2026-12-25
+
+### Fixed
+
+- **The 5–15 s BitChute pause now separates every video of a channel or playlist, in both passes.** It used yt-dlp's `sleep_interval`, which waits just before the file download, after the video's API requests. A video whose requests timed out got no pause, so the next video's requests followed 1 s later, and the metadata pass never paused. The pause is now in the `match_filter`, before each list entry is looked up (`BITCHUTE_PAUSES['between_videos']`), and prints `BitChute: pausing N s before the next video...`. A single video URL no longer waits 5–15 s before its download.
+- **`--max-videos` explains yt-dlp's `Downloading item 1 of M`.** M counts every channel entry up to the last one picked, including archived and live ones, so it could be larger than N and looked as if the limit was ignored. The run now prints `--max-videos N: downloading N new video(s). yt-dlp will show "item N of M" because …` before the downloads.
+- **A timeout in the metadata pass no longer blames `--no-archive`.** That pass's archive is a read-only set, so it isn't tried again; the hint now says so and suggests `--metadata-only` for a video's missing details.
+
 ## [3.4.0] - 2026-12-24
 
 ### Changed
