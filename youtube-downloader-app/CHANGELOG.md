@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.1.1] - 2026-12-24
+
+### Changed
+
+- **Comments in `kick_vod_downloader.py` name the scripts that read its files,** so whoever changes a file's layout sees which script to check. `metadata.json` is read by `youtube-study/organize/rename_outputs.py`, which skipped every Kick folder after 2.7.1 changed that file's layout. The `_chat.csv` columns are read by `youtube-study/analysis/kick-csv-analysis.py`. That second note moved here from `CLAUDE.md`, to keep that file small. Docs only, no behaviour change.
+
 ## [3.1.0] - 2026-12-15
 
 ### Changed

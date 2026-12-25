@@ -7,7 +7,7 @@ CLI tools for downloading YouTube and Kick.com videos, metadata, transcripts and
 - **What each file does:** README → "Project Structure". The entry point is `src/main.py`; `src/kick_vod_downloader.py` and `src/kick_live_downloader.py` also run on their own.
 - **Commands and options:** README → "Usage", "Downloading a channel" and "Kick.com".
 - **Past problems and their fixes:** `_doc/programming_notes.md` at the repo root. General reference: `_doc/programming_reference.md`.
-- **Analysis tools** are in [`youtube-study/analysis/`](../youtube-study/analysis/). `kick-csv-analysis.py` there reads the `_chat.csv` written by `kick_vod_downloader.py` and requires the columns `vod_offset`, `timestamp`, `username`, `message`, `type`, so changing the chat CSV columns can break it.
+- **Analysis tools** are in [`youtube-study/analysis/`](../youtube-study/analysis/). Which files they read is noted in comments where the downloaders write those files.
 
 ## External tools
 

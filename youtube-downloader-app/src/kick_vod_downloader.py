@@ -297,6 +297,9 @@ def download_chat(channel_id: int, start_dt: datetime, duration_secs: int,
     click.echo(f"  Raw NDJSON: {ndjson_path}")
 
     csv_path = output_base + "_chat.csv"
+    # youtube-study/analysis/kick-csv-analysis.py reads this file and requires
+    # vod_offset, timestamp, username, message and type: renaming or removing
+    # one of them breaks it.
     fieldnames = ["vod_offset", "timestamp", "username", "user_id", "message", "type",
                   "badges", "color", "amount", "message_id", "metadata"]
     with open(csv_path, "w", newline="", encoding="utf-8") as f:
@@ -342,7 +345,10 @@ def main(url, video_only, chat_only, chat_delay):
         python src/kick_vod_downloader.py "https://kick.com/username/videos/UUID"
 
     Outputs to a new kick_outputN/ folder:
-      - metadata.json        The VOD's entry from Kick's channel video list
+      - metadata.json        The VOD's entry from Kick's channel video list.
+                             Read by youtube-study/organize/rename_outputs.py
+                             (top-level start_time and id): update that script
+                             if this layout changes.
       - <title>_chat.ndjson  Raw chat messages (one JSON object per line)
       - <title>_chat.csv     Chat in CSV (timestamp, username, message, type, badges, ...)
       - <title>.mp4          Video (unless --chat-only)
