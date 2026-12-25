@@ -1,4 +1,4 @@
-# rename_outputs.py version 1.0.0
+# rename_outputs.py version 1.1.0
 # Renames download folders to <upload_date>_<timestamp>_<video_id>, using the
 # metadata files inside each folder. Files inside a folder are never renamed.
 # Preview by default: nothing is renamed without --apply.
@@ -112,19 +112,33 @@ def _kick_short_id(*values):
 
 
 def derive_from_kick(files):
-    """Read the metadata.json written by the Kick VOD downloader."""
+    """Read the metadata.json written by the Kick VOD downloader.
+
+    Two formats exist. Downloader 2.7.1 and later save the VOD's entry from
+    Kick's channel video list: start_time and id at the top level. Earlier
+    versions saved the old video details, with these inside "livestream".
+    """
     for path in files:
         if path.name != "metadata.json":
             continue
         data = _load_json(path)
-        if not isinstance(data, dict) or not isinstance(data.get("livestream"), dict):
+        if not isinstance(data, dict):
             return [], ["metadata.json is not Kick VOD metadata"]
-        stream = data["livestream"]
+        if isinstance(data.get("livestream"), dict):  # before downloader 2.7.1
+            stream = data["livestream"]
+            # Prefer the ID used in Kick's current URLs; older metadata has only uuid.
+            ids = (stream.get("vod_id"), data.get("uuid"))
+        elif "start_time" in data and "id" in data:  # downloader 2.7.1 and later
+            stream = data
+            ids = (data.get("id"),)
+        else:
+            return [], ["metadata.json is not Kick VOD metadata"]
+        if data.get("is_live"):
+            return [], ["Kick metadata.json is for a stream that was still live"]
         start = _parse_kick_time(stream.get("start_time")) or _parse_kick_time(stream.get("created_at"))
         if start is None:
             return [], ["Kick metadata.json has no start time"]
-        # Prefer the ID used in Kick's current URLs; older metadata has only uuid.
-        short_id = _kick_short_id(stream.get("vod_id"), data.get("uuid"))
+        short_id = _kick_short_id(*ids)
         return _check(start.strftime("%Y%m%d"), int(start.timestamp()), short_id, "Kick metadata.json")
     return [], []
 

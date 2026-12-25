@@ -35,13 +35,16 @@ A folder qualifies if it holds one of these files, whatever the folder is called
 | Order | File | upload_date | timestamp | video_id |
 | --- | --- | --- | --- | --- |
 | 1 | `*.info.json` for a video (yt-dlp) | `upload_date`, or the UTC date of `timestamp` if it is missing | `timestamp` | `id` |
-| 2 | `metadata.json` (Kick VOD) | UTC date of `livestream.start_time` | `livestream.start_time` as epoch seconds | last 12 characters of `livestream.vod_id`, or of `uuid` if that is missing |
+| 2 | `metadata.json` (Kick VOD) | UTC date of `start_time` | `start_time` as epoch seconds | last 12 characters of `id` |
 | 3 | `chat_log_<video_id>_<YYYYMMDD>_<HHMMSS>.csv` (`livechat.py`) | date in the file name | date and time in the file name, read as US Eastern time, as epoch seconds | ID in the file name |
 
 A Kick VOD ID is 36 characters long (`xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx`), so only its last group of 12 characters goes in the folder name, for example `20261130_1796081400_0000000000b7`. The full ID stays in `metadata.json` inside the folder.
 
-- `livestream.vod_id` is used first. It is the ID in Kick's current web addresses.
-- `uuid`, Kick's older ID for the same video, is used when `vod_id` is missing or is not a full ID.
+- The Kick VOD downloader has written two formats of `metadata.json`, and both are read:
+  - **Version 2.7.1 and later:** the VOD's entry from Kick's channel video list. `start_time` and `id` are at the top level. `id` is the ID in Kick's current web addresses.
+  - **Before 2.7.1:** Kick's older video details, which hold these inside a `livestream` section. The start time is `livestream.start_time`. The ID is `livestream.vod_id`, the one in Kick's current web addresses, or `uuid`, Kick's older ID for the same video, when `vod_id` is missing or is not a full ID.
+- Both formats give the same kind of ID, so a folder's name looks the same whichever format its `metadata.json` has.
+- A `metadata.json` for a stream that was still live (`is_live` is true) is skipped, because it has no finished video. The downloader refuses such streams, so this should not happen.
 - The last group is used because it is random in both kinds of ID. The first group of the newer kind is a clock reading, so videos made close together share it.
 
 A name taken from a chat log is approximate: the date and time are when chat capture started, not when the video was uploaded. These rows are marked `approximate: chat capture start time`.

@@ -5,6 +5,16 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.1.0] - 2026-12-24
+
+### Fixed
+
+- Kick folders downloaded with the VOD downloader 2.7.1 or later were skipped with `metadata.json is not Kick VOD metadata`. That `metadata.json` has `start_time` and `id` at the top level instead of inside `livestream`. Both formats are now read.
+
+### Added
+
+- A Kick `metadata.json` for a stream that was still live is skipped, with the reason given.
+
 ## [1.0.0] - 2026-12-02
 
 ### Added
