@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [3.2.0] - 2026-12-24
+
+### Added
+
+- **Short BitChute channel URLs work.** `main.py` rewrites `bitchute.com/<name>` to `https://www.bitchute.com/channel/<name>/` (new `_normalize_bitchute_url()`), the only channel form yt-dlp's `BitChuteChannel` extractor matches. Before, the short form fell to yt-dlp's generic extractor and failed. BitChute's own pages (`search`, `video`, …) are left unchanged. The default archive is `bitchute_<name>.txt` (`_archive_channel()`), not `youtube_<uploader>.txt`. README: new "BitChute and other sites".
+
 ## [3.1.1] - 2026-12-24
 
 ### Changed

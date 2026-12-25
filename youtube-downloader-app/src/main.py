@@ -59,6 +59,9 @@ def _archive_channel(url: str, cookies: bool) -> str:
     m = re.search(r"kick\.com/([^/?#]+)", url)
     if m:
         return f"kick_{m.group(1)}"
+    m = re.search(r"bitchute\.com/channel/([^/?#]+)", url)
+    if m:
+        return f"bitchute_{m.group(1)}"
     m = re.search(r"youtube\.com/@([^/?#]+)", url)
     if m:
         return f"youtube_{m.group(1)}"
@@ -159,6 +162,26 @@ def _is_kick_vod_url(url: str) -> bool:
 def _is_kick_channel_videos_url(url: str) -> bool:
     """Return True if url is a Kick channel's video page, kick.com/username/videos."""
     return bool(re.match(r"https?://(?:www\.)?kick\.com/[^/?#]+/videos/?$", url))
+
+# BitChute's own pages at bitchute.com/<word>, which are not channel names.
+_BITCHUTE_RESERVED_PATHS = {
+    'video', 'channel', 'playlist', 'embed', 'torrent', 'search', 'profile',
+    'accounts', 'notifications', 'settings', 'help', 'api', 'static',
+}
+
+def _normalize_bitchute_url(url: str) -> str:
+    """Rewrite a short BitChute channel URL into the form yt-dlp recognizes.
+
+    yt-dlp's BitChute channel extractor matches only bitchute.com/channel/<name>/.
+    The short form bitchute.com/<name> falls through to yt-dlp's generic
+    extractor, which fails. Any other URL is returned unchanged.
+    """
+    m = re.match(r"https?://(?:www\.|old\.)?bitchute\.com/([^/?#]+)/?$", url, re.IGNORECASE)
+    if not m or m.group(1).lower() in _BITCHUTE_RESERVED_PATHS:
+        return url
+    new_url = f"https://www.bitchute.com/channel/{m.group(1)}/"
+    click.echo(f"Using BitChute channel URL: {new_url}")
+    return new_url
 
 def _try_ytdlp(url: str, out_pattern: str) -> bool:
     """Run yt-dlp as a subprocess. Returns True if it exits cleanly."""
@@ -375,6 +398,11 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
 
         python src/main.py "https://kick.com/username"
 
+    For a BitChute channel, the short URL bitchute.com/<name> is rewritten to
+    bitchute.com/channel/<name>/, the form yt-dlp recognizes:
+
+        python src/main.py --max-videos 5 "https://www.bitchute.com/<name>"
+
     By default, downloads the video, subtitles, description, and info JSON,
     then converts subtitles to plain text (repeated caption lines removed)
     and live chat to CSV.
@@ -397,7 +425,9 @@ def main(url, cookies, comments, metadata_only, transcript_only, comments_only, 
 
         python src/main.py --comments-only --max-comments 100 --max-comment-replies 0 --comment-sort new "URL"
     """
-    # Expand the shorthand first so it goes through the same checks below.
+    # First, so every check and the archive name see the URL yt-dlp will get.
+    url = _normalize_bitchute_url(url)
+    # Expand the shorthand before the checks, so it goes through them too.
     if sabr_comments_only:
         sabr = comments_only = True
 

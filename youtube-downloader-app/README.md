@@ -13,6 +13,7 @@ A CLI tool for downloading YouTube videos, metadata, and transcripts using yt-dl
 - `--comments-only`: download comments only, extracted straight to CSV.
 - Limit comments to a number, and fetch the top or the newest first (`--max-comments`, `--comment-sort`).
 - Kick: live streams, single VODs with full chat, and a channel's N newest VODs (`--max-videos`).
+- Other sites yt-dlp supports, such as BitChute videos and channels (see [BitChute and other sites](#bitchute-and-other-sites)).
 - Optional Firefox cookie support for authenticated downloads.
 - FFmpeg availability warning when merging streams.
 - All output saved to a timestamped `outputN/` folder.
@@ -351,6 +352,7 @@ This applies to YouTube and Kick archives alike.
 | Any YouTube URL, `--metadata-only` | `youtube_ChannelName_metadata-only.txt` (also `_transcript-only`, `_comments-only`) |
 | `kick.com/username/videos` or a VOD of that channel, video + chat | `kick_username.txt` |
 | A Kick VOD or channel, `--chat-only` | `kick_username_chat-only.txt` (also `_video-only`) |
+| `bitchute.com/<name>` or `bitchute.com/channel/<name>/` | `bitchute_<name>.txt` (with the mode added, as for YouTube) |
 
 - **A YouTube URL without the channel's @handle** (`watch?v=`, `youtu.be/`, a playlist, `/channel/UC…`): before downloading, the program asks yt-dlp whose video or list it is (`Looking up the channel name for the download archive...`, a few seconds). If that fails, for example for a private video, it uses `youtube_other.txt` and says why: `Couldn't find the channel (This video is unavailable); using youtube_other.`
 - **A playlist** is filed under the channel that made the playlist, even when its videos come from other channels.
@@ -386,6 +388,26 @@ The archive is a checklist kept per channel. Each time a video finishes download
 When downloading a channel, comment extraction only processes a single `.info.json` file (the most recently created one). All other per-video `.info.json` files are ignored, so comments are only extracted for the last video downloaded.
 
 > **Recommendation:** Do not enable `--comments` when downloading a channel or multiple videos. Download comments for individual videos instead.
+
+## BitChute and other sites
+
+A URL that isn't YouTube or Kick goes to yt-dlp unchanged, through the same path as a YouTube URL, so any site yt-dlp supports works. BitChute has been tested (since version 3.2.0):
+
+```zsh
+# The 5 newest videos of a BitChute channel
+python src/main.py --max-videos 5 "https://www.bitchute.com/<name>"
+
+# One video
+python src/main.py "https://www.bitchute.com/video/<video ID>/"
+```
+
+- **The short channel URL `bitchute.com/<name>` is rewritten** to `https://www.bitchute.com/channel/<name>/`, and the run prints `Using BitChute channel URL: …`. yt-dlp recognizes only the `/channel/` form. Given the short form, it falls back to its generic page reader, which fails (`ERROR: [generic] <name>: Unable to download webpage`). Site pages such as `bitchute.com/search` are left alone.
+- **The download archive** is `src/archive/bitchute_<name>.txt`: see [Where archive files are kept](#where-archive-files-are-kept). `--max-videos` and `--no-archive` work as for a YouTube channel.
+- **YouTube-only options don't apply:** `--sabr`, `--cookies` (Firefox cookies are for YouTube sign-in) and the comment options. BitChute videos usually have no subtitles, so `No .vtt subtitle files found to convert.` is normal.
+
+### In plain English (other sites)
+
+yt-dlp keeps a separate "reader" for each website, and picks one by looking at the shape of the web address. BitChute's channel reader only knows addresses with `/channel/` in them, so a shorter address looked like an unknown website. The program now adds `/channel/` for you before handing the address on.
 
 ## Free disk space check
 
